@@ -1,0 +1,632 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>花活动效实验室 · 山河印迹</title>
+<!-- 直接复用产品真实令牌，所见即落地效果 -->
+<link rel="stylesheet" href="../app/static/css/site.css">
+<style>
+/* ============================================================
+   花活动效实验室
+   所有样例共用产品令牌（--paper/--ink/--cinnabar/--indigo/--gold），
+   不引入任何新配色，不另起设计语言。
+   ============================================================ */
+:root{
+  --ease-paper:cubic-bezier(.22,1,.36,1);
+  --ease-seal:cubic-bezier(.34,1.56,.64,1);
+}
+
+/* ---------- 页头 ---------- */
+.lab-top{background:var(--ink);color:var(--paper2);border-bottom:3px solid var(--cinnabar)}
+.lab-top-inner{max-width:1080px;margin:auto;padding:16px clamp(14px,4vw,32px);display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.lab-brand{margin:0;font-family:var(--serif);font-size:19px;letter-spacing:.22em;color:var(--paper2)}
+.lab-brand small{display:block;font-family:var(--sans);font-size:11.5px;letter-spacing:.1em;color:#B7AB90;margin-top:3px}
+.lab-switch{margin-left:auto;display:flex;align-items:center;gap:9px;font-size:12.5px;color:#D8CDB4;user-select:none;cursor:pointer}
+.lab-switch input{width:16px;height:16px;accent-color:var(--cinnabar);cursor:pointer}
+
+/* ---------- 布局 ---------- */
+.lab-wrap{max-width:1080px;margin:22px auto 60px;padding:0 clamp(12px,4vw,20px)}
+.lab-intro{background:var(--paper3);border:1px solid var(--line);border-left:4px solid var(--cinnabar);border-radius:var(--radius);padding:18px 22px;margin-bottom:22px}
+.lab-intro h2{margin:0 0 8px;font-size:18px;letter-spacing:.1em}
+.lab-intro p{margin:6px 0;font-size:13.5px;color:var(--ink2);line-height:1.9}
+.lab-intro code{background:rgba(38,34,28,.06);padding:1px 5px;border-radius:4px;font-size:12.5px}
+
+.lab-card{
+  background:var(--paper3);border:1px solid var(--line);border-radius:var(--radius-lg);
+  padding:0;margin-bottom:20px;overflow:hidden;
+  box-shadow:0 1px 0 rgba(38,34,28,.04);
+  opacity:0;transform:translateY(14px);
+  transition:opacity .6s var(--ease-paper),transform .6s var(--ease-paper);
+}
+.lab-card.is-in{opacity:1;transform:none}
+.lab-head{display:flex;align-items:flex-start;gap:14px;padding:16px 20px 12px;border-bottom:1px dashed var(--line)}
+.lab-no{
+  flex:none;width:38px;height:38px;display:grid;place-items:center;
+  font-family:var(--serif);font-size:15px;font-weight:700;color:#fff;
+  background:var(--cinnabar);border-radius:4px;
+  box-shadow:inset 0 0 0 2px rgba(255,255,255,.22);
+}
+.lab-head h3{margin:0;font-size:16.5px;letter-spacing:.08em}
+.lab-head p{margin:4px 0 0;font-size:13px;color:var(--muted);line-height:1.75}
+.lab-replay{
+  margin-left:auto;flex:none;padding:6px 14px;border:1px solid var(--line2);border-radius:999px;
+  background:var(--paper2);font-family:var(--sans);font-size:12px;letter-spacing:.1em;color:var(--ink2);
+  cursor:pointer;transition:border-color .2s,color .2s,background .2s;
+}
+.lab-replay:hover{border-color:var(--cinnabar);color:var(--cinnabar);background:#fff}
+
+.lab-stage{padding:26px 20px;background:var(--paper2);display:flex;justify-content:center;align-items:center;min-height:150px;flex-wrap:wrap;gap:18px}
+.lab-stage.scroll-stage{display:block;max-height:262px;overflow-y:auto;padding:18px 20px}
+
+.lab-meta{display:flex;flex-wrap:wrap;gap:6px 18px;padding:11px 20px 14px;font-size:12px;color:var(--muted);border-top:1px solid var(--line)}
+.lab-meta b{color:var(--ink2);font-weight:600}
+.tag{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;letter-spacing:.06em;border:1px solid}
+.tag-cost-lo{color:#1F6B4A;border-color:rgba(31,107,74,.4);background:rgba(31,107,74,.08)}
+.tag-cost-mid{color:#8A5A12;border-color:rgba(138,90,18,.4);background:rgba(138,90,18,.08)}
+.tag-cost-hi{color:#8C3A22;border-color:rgba(140,58,34,.4);background:rgba(140,58,34,.08)}
+
+/* ============================================================
+   01 钤印落章
+   ============================================================ */
+.seal-btn{
+  position:relative;padding:11px 26px;border:1px solid var(--ink);border-radius:2px;
+  background:var(--ink);color:var(--paper2);font-family:var(--serif);
+  font-size:14px;letter-spacing:.2em;cursor:pointer;transition:background .2s;
+}
+.seal-btn:hover{background:#3A342B}
+.seal-tray{position:relative;width:96px;height:96px;display:grid;place-items:center}
+.seal{
+  width:84px;height:84px;display:grid;place-items:center;border-radius:5px;
+  background:var(--cinnabar);color:#fff;font-family:var(--serif);font-size:26px;
+  font-weight:700;line-height:1;letter-spacing:.02em;text-align:center;
+  writing-mode:vertical-rl;
+  box-shadow:inset 0 0 0 3px rgba(255,255,255,.28),inset 0 0 0 7px rgba(181,56,42,.9);
+  transform:rotate(-6deg);
+}
+.seal.is-drop{animation:sealDrop .62s var(--ease-seal) both}
+@keyframes sealDrop{
+  0%{transform:scale(2.05) rotate(-18deg);opacity:0}
+  55%{transform:scale(.93) rotate(-5deg);opacity:1}
+  76%{transform:scale(1.045) rotate(-6.5deg)}
+  100%{transform:scale(1) rotate(-6deg);opacity:1}
+}
+.seal-ring{
+  position:absolute;inset:0;border:2px solid var(--cinnabar);border-radius:6px;opacity:0;pointer-events:none;
+}
+.seal-ring.is-drop{animation:sealRing .7s ease-out both}
+@keyframes sealRing{
+  0%{transform:scale(.72);opacity:.5}
+  100%{transform:scale(1.55);opacity:0}
+}
+
+/* ============================================================
+   02 水墨山峦呼吸（含宣纸底纹微动）
+   ============================================================ */
+.ink-frame{
+  position:relative;width:100%;max-width:520px;height:170px;overflow:hidden;
+  border:1px solid var(--line2);border-radius:6px;background:#EDE4CE;
+}
+.ink-frame .paper-drift{
+  position:absolute;inset:-40%;background-image:radial-gradient(rgba(169,129,47,.16) 1px,transparent 1.6px);
+  background-size:22px 22px;animation:paperDrift 48s linear infinite;
+}
+@keyframes paperDrift{
+  0%{transform:translate3d(0,0,0)}
+  100%{transform:translate3d(-22px,-22px,0)}
+}
+.ink-frame svg{position:absolute;inset:0;width:100%;height:100%}
+.ink-frame .sun{transform-origin:726px 66px;animation:sunBreath 7s ease-in-out infinite}
+@keyframes sunBreath{
+  0%,100%{opacity:.86;transform:scale(1)}
+  50%{opacity:1;transform:scale(1.06)}
+}
+.ink-frame .ridge-1{animation:ridgeDrift1 19s ease-in-out infinite}
+.ink-frame .ridge-2{animation:ridgeDrift2 23s ease-in-out infinite}
+.ink-frame .ridge-3{animation:ridgeDrift3 27s ease-in-out infinite}
+@keyframes ridgeDrift1{0%,100%{transform:translateX(0)}50%{transform:translateX(-9px)}}
+@keyframes ridgeDrift2{0%,100%{transform:translateX(0)}50%{transform:translateX(7px)}}
+@keyframes ridgeDrift3{0%,100%{transform:translateX(0)}50%{transform:translateX(-5px)}}
+.ink-frame .mist{
+  position:absolute;left:-20%;bottom:0;width:140%;height:32%;
+  background:linear-gradient(180deg,rgba(251,246,234,0),rgba(251,246,234,.42));
+  animation:mistRise 15s ease-in-out infinite;
+}
+@keyframes mistRise{0%,100%{transform:translateY(14%) scaleY(1)}50%{transform:translateY(0) scaleY(1.08)}}
+.ink-caption{position:absolute;left:14px;bottom:10px;font-family:var(--serif);font-size:13px;letter-spacing:.16em;color:var(--ink2);opacity:.8}
+
+/* ============================================================
+   03 卡片翻览（抬升 + 微转 + 纸边阴影）
+   ============================================================ */
+.flip-card{
+  width:210px;background:var(--paper3);border:1px solid var(--line);border-radius:var(--radius);
+  overflow:hidden;cursor:pointer;
+  transition:transform .45s var(--ease-paper),box-shadow .45s var(--ease-paper),border-color .45s;
+  box-shadow:0 2px 0 rgba(38,34,28,.05);
+}
+.flip-card:hover,.flip-card:focus-visible{
+  transform:translateY(-8px) rotate(-.7deg) scale(1.012);
+  box-shadow:0 16px 26px -14px rgba(38,34,28,.45),0 2px 0 rgba(38,34,28,.06);
+  border-color:var(--line2);
+  outline:none;
+}
+.flip-media{height:96px;background:linear-gradient(135deg,#E3D8BE,#CFC2A2);position:relative;overflow:hidden}
+.flip-media::after{
+  content:"";position:absolute;inset:0;
+  background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.55) 50%,transparent 65%);
+  transform:translateX(-120%);transition:transform .75s var(--ease-paper);
+}
+.flip-card:hover .flip-media::after{transform:translateX(120%)}
+.flip-body{padding:10px 13px 13px}
+.flip-body h4{margin:0;font-size:14px;font-family:var(--serif);letter-spacing:.06em}
+.flip-body p{margin:3px 0 0;font-size:12px;color:var(--muted)}
+
+/* ============================================================
+   04 朱笔描线（导航 / 链接）
+   ============================================================ */
+.brush-nav{display:flex;gap:26px;flex-wrap:wrap;justify-content:center}
+.brush-nav a{
+  position:relative;padding:6px 2px;font-family:var(--serif);font-size:15.5px;
+  letter-spacing:.16em;color:var(--ink);text-decoration:none;
+}
+.brush-nav a::after{
+  content:"";position:absolute;left:0;bottom:0;height:2px;width:100%;
+  background:var(--cinnabar);border-radius:2px;
+  transform:scaleX(0);transform-origin:left center;
+  transition:transform .34s var(--ease-paper);
+}
+.brush-nav a:hover::after,.brush-nav a:focus-visible::after{transform:scaleX(1)}
+.brush-nav a::before{
+  content:"";position:absolute;left:0;bottom:0;height:2px;width:100%;
+  background:var(--ink);opacity:.14;border-radius:2px;
+}
+.brush-note{font-size:12px;color:var(--muted);margin-top:14px;text-align:center}
+
+/* ============================================================
+   05 卷轴展开（滚动入场）
+   ============================================================ */
+.reveal-item{
+  background:var(--paper3);border:1px solid var(--line);border-left:3px solid var(--indigo);
+  border-radius:var(--radius-sm);padding:12px 15px;margin-bottom:10px;
+  clip-path:inset(0 0 100% 0);transform:translateY(-6px);opacity:0;
+  transition:clip-path .72s var(--ease-paper),transform .72s var(--ease-paper),opacity .5s;
+}
+.reveal-item.is-in{clip-path:inset(0 0 0 0);transform:none;opacity:1}
+.reveal-item h4{margin:0;font-size:14px;font-family:var(--serif);letter-spacing:.06em}
+.reveal-item p{margin:3px 0 0;font-size:12.5px;color:var(--muted)}
+.scroll-hint{font-size:11.5px;color:var(--muted);letter-spacing:.1em;text-align:center;padding:6px 0}
+
+/* ============================================================
+   06 墨滴加载
+   ============================================================ */
+.ink-loading{display:flex;align-items:flex-end;gap:9px;height:44px}
+.ink-loading i{
+  display:block;width:13px;height:13px;border-radius:50% 50% 50% 50%;
+  background:var(--ink);opacity:.85;
+  animation:inkDrop 1.35s var(--ease-paper) infinite;
+}
+.ink-loading i:nth-child(2){animation-delay:.16s;background:var(--indigo)}
+.ink-loading i:nth-child(3){animation-delay:.32s;background:var(--cinnabar)}
+@keyframes inkDrop{
+  0%{transform:translateY(0) scale(.62);opacity:.45;border-radius:50% 50% 50% 50%}
+  38%{transform:translateY(-15px) scale(1);opacity:1;border-radius:50% 50% 45% 55%}
+  72%{transform:translateY(0) scale(1.2,.7);opacity:.75;border-radius:52% 48% 40% 60%}
+  100%{transform:translateY(0) scale(.62);opacity:.45;border-radius:50% 50% 50% 50%}
+}
+.skeleton-line{width:100%;max-width:320px;height:9px;border-radius:5px;margin-top:14px;
+  background:linear-gradient(90deg,rgba(38,34,28,.06),rgba(38,34,28,.13),rgba(38,34,28,.06));
+  background-size:220% 100%;animation:shimmer 1.6s linear infinite}
+@keyframes shimmer{0%{background-position:120% 0}100%{background-position:-120% 0}}
+
+/* ============================================================
+   07 朱砂脉冲（地图点位）
+   ============================================================ */
+.pulse-map{position:relative;width:100%;max-width:420px;height:160px;border:1px solid var(--line2);
+  border-radius:6px;overflow:hidden;background:
+    repeating-linear-gradient(0deg,rgba(51,86,91,.10) 0 1px,transparent 1px 26px),
+    repeating-linear-gradient(90deg,rgba(51,86,91,.10) 0 1px,transparent 1px 26px),
+    #EFE8D6}
+.pulse-pin{position:absolute;width:14px;height:14px;border-radius:50%;background:var(--cinnabar);
+  box-shadow:0 0 0 2px rgba(181,56,42,.28)}
+.pulse-pin::before,.pulse-pin::after{
+  content:"";position:absolute;inset:0;border-radius:50%;border:2px solid var(--cinnabar);
+  animation:pulseRing 2.6s ease-out infinite;
+}
+.pulse-pin::after{animation-delay:1.3s}
+@keyframes pulseRing{
+  0%{transform:scale(1);opacity:.65}
+  100%{transform:scale(3.4);opacity:0}
+}
+.pulse-pin b{position:absolute;left:20px;top:-6px;white-space:nowrap;font-family:var(--serif);
+  font-size:12.5px;letter-spacing:.1em;color:var(--ink2);font-weight:600}
+
+/* ============================================================
+   08 数字滚动
+   ============================================================ */
+.stat-row{display:flex;gap:34px;flex-wrap:wrap;justify-content:center}
+.stat{text-align:center}
+.stat strong{display:block;font-family:var(--serif);font-size:34px;line-height:1.15;color:var(--cinnabar);
+  font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.stat span{display:block;font-size:12px;color:var(--muted);letter-spacing:.14em;margin-top:4px}
+.stat.small strong{font-size:26px;color:var(--indigo)}
+
+/* ============================================================
+   全局对比：关闭动效（模拟 prefers-reduced-motion）
+   ============================================================ */
+html.no-motion *,html.no-motion *::before,html.no-motion *::after{
+  animation:none!important;transition:none!important;
+}
+html.no-motion .lab-card{opacity:1;transform:none}
+html.no-motion .reveal-item{clip-path:none;transform:none;opacity:1}
+
+/* 尊重系统设置 */
+@media(prefers-reduced-motion:reduce){
+  .lab-card{opacity:1;transform:none}
+  .reveal-item{clip-path:none;transform:none;opacity:1}
+}
+
+/* ---------- OpenMotion 素材区 ---------- */
+.om-box{background:var(--ink);color:var(--paper2);border-radius:var(--radius-lg);padding:22px 24px;margin-top:26px}
+.om-box h2{margin:0 0 10px;font-family:var(--serif);font-size:17px;letter-spacing:.14em;color:var(--paper2)}
+.om-box p{margin:7px 0;font-size:13px;line-height:1.95;color:#C9BC9C}
+.om-box ul{margin:10px 0 0;padding-left:20px}
+.om-box li{font-size:13px;line-height:1.95;color:#C9BC9C;margin:4px 0}
+.om-box b{color:#E8B64C;font-weight:600}
+.om-box code{background:rgba(255,255,255,.10);padding:1px 6px;border-radius:4px;font-size:12px}
+
+@media(max-width:640px){
+  .lab-head{flex-wrap:wrap}
+  .lab-replay{margin-left:0}
+  .lab-stage{padding:20px 14px}
+}
+</style>
+</head>
+<body>
+
+<header class="lab-top">
+  <div class="lab-top-inner">
+    <h1 class="lab-brand">花活动效实验室
+      <small>山河印迹 · 宣纸 / 朱砂 / 黛青 / 鎏金 —— 不新增任何配色</small>
+    </h1>
+    <label class="lab-switch">
+      <input type="checkbox" id="motion-toggle" checked>
+      动效总开关（关掉看静态对比）
+    </label>
+  </div>
+</header>
+
+<main class="lab-wrap">
+
+  <section class="lab-intro">
+    <h2>怎么用这份稿子</h2>
+    <p>每一项都是<b>独立可挑</b>的花活：左上有编号，卡片里是能真的动起来的样例，底部写了「落地文件 / 成本 / 风险」。你告诉我编号，我再动产品代码。</p>
+    <p>当前产品是全站零 <code>@keyframes</code> 的纯静态页面（<code>app/static/css/</code> 10 个文件里只有第 201 行那句 <code>prefers-reduced-motion</code> 兜底），所以这些不是"微调"，是给界面装第一层动效语法。</p>
+    <p>原则：<b>只动 opacity / transform / clip-path / background-position</b>（不触发布局重排，60fps 稳），全部走产品的 <code>--ease-paper</code> 类缓动，且每一条都挂 <code>prefers-reduced-motion</code> 兜底。</p>
+  </section>
+
+  <!-- ==================== 01 ==================== -->
+  <article class="lab-card" data-reveal>
+    <div class="lab-head">
+      <span class="lab-no">01</span>
+      <div>
+        <h3>钤印落章</h3>
+        <p>点按钮，朱砂方印从高处"啪"地砸下 + 一圈压痕涟漪。这是整套语言的"签名动作"，用在打卡、入库成功、审核通过。</p>
+      </div>
+      <button class="lab-replay" data-replay="seal">重播</button>
+    </div>
+    <div class="lab-stage">
+      <button class="seal-btn" id="seal-trigger">盖 章 打 卡</button>
+      <div class="seal-tray">
+        <div class="seal" id="seal">已入库</div>
+        <div class="seal-ring" id="seal-ring"></div>
+      </div>
+    </div>
+    <div class="lab-meta">
+      <span><b>落地</b> site.css + 3 个模板（打卡/入库/审核成功态）</span>
+      <span class="tag tag-cost-lo">成本 低</span>
+      <span><b>风险</b> 无；纯装饰，不影响提交逻辑</span>
+    </div>
+  </article>
+
+  <!-- ==================== 02 ==================== -->
+  <article class="lab-card" data-reveal>
+    <div class="lab-head">
+      <span class="lab-no">02</span>
+      <div>
+        <h3>水墨山峦呼吸</h3>
+        <p>首页 hero 那三张 SVG 山脊各走不同速度的极缓位移（19s / 23s / 27s），落日明暗呼吸，墨气从底部浮起，宣纸点阵底纹 48s 漂一格。静看几乎察觉不到，一动起来整张纸就"活"了。</p>
+      </div>
+      <button class="lab-replay" data-replay="ink">重播</button>
+    </div>
+    <div class="lab-stage">
+      <div class="ink-frame">
+        <div class="paper-drift"></div>
+        <svg viewBox="0 0 880 200" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+          <rect width="880" height="200" fill="#EDE4CE"/>
+          <circle class="sun" cx="726" cy="66" r="30" fill="#B5382A" opacity=".88"/>
+          <path class="ridge-1" d="M-10 168 Q150 78 320 146 T560 130 Q680 92 820 146 T900 132 V206 H-10 Z" fill="#33565B" opacity=".22"/>
+          <path class="ridge-2" d="M-10 182 Q180 106 400 170 T680 156 Q780 122 900 170 V208 H-10 Z" fill="#33565B" opacity=".4"/>
+          <path class="ridge-3" d="M-10 194 Q240 140 480 190 T900 186 V210 H-10 Z" fill="#26221C" opacity=".6"/>
+        </svg>
+        <div class="mist"></div>
+        <span class="ink-caption">一步一印 · 走进书里的山河</span>
+      </div>
+    </div>
+    <div class="lab-meta">
+      <span><b>落地</b> catalog.css（hero）+ 给 home.html 的 3 个 path 加 class</span>
+      <span class="tag tag-cost-lo">成本 低</span>
+      <span><b>风险</b> 移动端可降为只动山脊、关掉 mist（省 GPU）</span>
+    </div>
+  </article>
+
+  <!-- ==================== 03 ==================== -->
+  <article class="lab-card" data-reveal>
+    <div class="lab-head">
+      <span class="lab-no">03</span>
+      <div>
+        <h3>卡片翻览</h3>
+        <p>悬停时卡片抬起 8px、反向微转 0.7°、纸边投出深一点的长阴影，同时一道斜向高光扫过封面。"纸片被手指掀起一角"的手感。</p>
+      </div>
+      <button class="lab-replay" data-replay="flip">重播</button>
+    </div>
+    <div class="lab-stage">
+      <div class="flip-card" tabindex="0">
+        <div class="flip-media"></div>
+        <div class="flip-body">
+          <h4>外白渡桥</h4>
+          <p>上海 · 《情深深雨濛濛》</p>
+        </div>
+      </div>
+      <div class="flip-card" tabindex="0">
+        <div class="flip-media" style="background:linear-gradient(135deg,#D9CBB0,#BFC2B4)"></div>
+        <div class="flip-body">
+          <h4>小西天</h4>
+          <p>山西 · 《黑神话：悟空》</p>
+        </div>
+      </div>
+    </div>
+    <div class="lab-meta">
+      <span><b>落地</b> catalog.css <code>.landmark-card</code>（一处改，全站卡片生效）</span>
+      <span class="tag tag-cost-lo">成本 低</span>
+      <span><b>风险</b> 触屏设备无 hover → 需 <code>@media(hover:hover)</code> 包裹，否则手机上会"卡住抬起"</span>
+    </div>
+  </article>
+
+  <!-- ==================== 04 ==================== -->
+  <article class="lab-card" data-reveal>
+    <div class="lab-head">
+      <span class="lab-no">04</span>
+      <div>
+        <h3>朱笔描线</h3>
+        <p>导航/链接悬停时，一条朱砂细线从左往右"写"出来（<code>scaleX</code> 0→1），底下留一道淡墨基线做对照——不是淡入淡出的下划线，是被毛笔划过去的。</p>
+      </div>
+      <button class="lab-replay" data-replay="brush">重播</button>
+    </div>
+    <div class="lab-stage" style="flex-direction:column">
+      <nav class="brush-nav">
+        <a href="#">文学地标</a>
+        <a href="#">游戏地标</a>
+        <a href="#">影视地标</a>
+        <a href="#">我的行程</a>
+      </nav>
+      <p class="brush-note">鼠标移上去看（键盘 Tab 也一样）</p>
+    </div>
+    <div class="lab-meta">
+      <span><b>落地</b> site.css <code>.site-nav a</code> + 正文链接</span>
+      <span class="tag tag-cost-lo">成本 低</span>
+      <span><b>风险</b> 需保证<b>键盘焦点同样可见</b>（已用 <code>:focus-visible</code>，勿删）</span>
+    </div>
+  </article>
+
+  <!-- ==================== 05 ==================== -->
+  <article class="lab-card" data-reveal>
+    <div class="lab-head">
+      <span class="lab-no">05</span>
+      <div>
+        <h3>卷轴展开</h3>
+        <p>滚动到可见时，内容块用 <code>clip-path</code> 自上而下"卷"开（不是廉价的 fadeInUp）。下面的小框里滚一下就懂。</p>
+      </div>
+      <button class="lab-replay" data-replay="reveal">重播</button>
+    </div>
+    <div class="lab-stage scroll-stage" id="reveal-stage">
+      <p class="scroll-hint">↓ 在这个框里向下滚 ↓</p>
+      <div class="reveal-item"><h4>第一段 · 检索</h4><p>从作品名、地标名或地区出发。</p></div>
+      <div class="reveal-item"><h4>第二段 · 核验</h4><p>只展示已核验的现实地点，标明来源等级。</p></div>
+      <div class="reveal-item"><h4>第三段 · 成行</h4><p>生成可编辑行程，可导出 HTML / DOCX / XLSX。</p></div>
+      <div style="height:110px"></div>
+      <div class="reveal-item"><h4>第四段 · 共创</h4><p>一句话提交候选地标，AI 联网核实后管理员审核发布。</p></div>
+      <div style="height:120px"></div>
+      <div class="reveal-item"><h4>第五段 · 沉淀</h4><p>行程落库，成为下一次出发的底稿。</p></div>
+    </div>
+    <div class="lab-meta">
+      <span><b>落地</b> site.css + <code>static/js/motion.js</code>（IntersectionObserver，动效结束后移除 clip-path 以免裁掉卡片阴影）</span>
+      <span class="tag tag-cost-mid">成本 中</span>
+      <span><b>风险</b> 首屏内容不能靠 JS 才可见 → 只在"首屏之下"启用，且 JS 未加载时默认可见</span>
+    </div>
+  </article>
+
+  <!-- ==================== 06 ==================== -->
+  <article class="lab-card" data-reveal>
+    <div class="lab-head">
+      <span class="lab-no">06</span>
+      <div>
+        <h3>墨滴加载</h3>
+        <p>三滴墨（玄墨 / 黛青 / 朱砂）交替滴落、压扁、回弹，替代空白等待；配一条宣纸扫光的骨架线。用在检索、AI 生成行程、上传图片这些真·耗时环节。</p>
+      </div>
+      <button class="lab-replay" data-replay="inkload">重播</button>
+    </div>
+    <div class="lab-stage" style="flex-direction:column">
+      <div class="ink-loading"><i></i><i></i><i></i></div>
+      <div class="skeleton-line"></div>
+    </div>
+    <div class="lab-meta">
+      <span><b>落地</b> site.css + 各页 loading 占位（catalog / itineraries / album）</span>
+      <span class="tag tag-cost-lo">成本 低</span>
+      <span><b>风险</b> 失败必须收敛成错误态，不能无限转（产品已有约定）</span>
+    </div>
+  </article>
+
+  <!-- ==================== 07 ==================== -->
+  <article class="lab-card" data-reveal>
+    <div class="lab-head">
+      <span class="lab-no">07</span>
+      <div>
+        <h3>朱砂脉冲</h3>
+        <p>地图点位套两圈错开的朱砂涟漪（2.6s 一轮，延迟 1.3s），让"静态参考地图"上也有呼吸感——不改你"不提供实时导航"的产品边界。</p>
+      </div>
+      <button class="lab-replay" data-replay="pulse">重播</button>
+    </div>
+    <div class="lab-stage">
+      <div class="pulse-map">
+        <div class="pulse-pin" style="left:28%;top:34%"><b>故宫博物院</b></div>
+        <div class="pulse-pin" style="left:62%;top:62%"><b>外白渡桥</b></div>
+        <div class="pulse-pin" style="left:44%;top:74%;background:var(--indigo);box-shadow:0 0 0 2px rgba(51,86,91,.3)"><b>小西天</b></div>
+      </div>
+    </div>
+    <div class="lab-meta">
+      <span><b>落地</b> map.css + landmark-map.js 的 marker 创建处</span>
+      <span class="tag tag-cost-lo">成本 低</span>
+      <span><b>风险</b> 点位多时会很嘈杂 → 建议只让"当前选中点"脉冲</span>
+    </div>
+  </article>
+
+  <!-- ==================== 08 ==================== -->
+  <article class="lab-card" data-reveal>
+    <div class="lab-head">
+      <span class="lab-no">08</span>
+      <div>
+        <h3>数字滚动</h3>
+        <p>统计数字滚到位（0→目标值，约 1s，等宽数字不抖）。用于首页/详情页的"已收录地标""共创条目"计数。</p>
+      </div>
+      <button class="lab-replay" data-replay="count">重播</button>
+    </div>
+    <div class="lab-stage">
+      <div class="stat-row">
+        <div class="stat"><strong data-count="1286">0</strong><span>已收录地标</span></div>
+        <div class="stat small"><strong data-count="42">0</strong><span>共创者</span></div>
+        <div class="stat small"><strong data-count="97">0</strong><span>影视取景</span></div>
+      </div>
+    </div>
+    <div class="lab-meta">
+      <span><b>落地</b> site.css + <code>static/js/motion.js</code>（数字取自服务端已渲染的 textContent，不加千分位）</span>
+      <span class="tag tag-cost-mid">成本 中</span>
+      <span><b>风险</b> 数字必须来自真实接口，不能写死演示值；无 JS 时直接显示终值</span>
+    </div>
+  </article>
+
+  <!-- ==================== OpenMotion 能做的那一半 ==================== -->
+  <section class="om-box">
+    <h2>OpenMotion 能做的那一半：素材，不是代码</h2>
+    <p>它不会生成你的 Jinja 模板和 CSS。它能产出的是"料"——放进上面这些动效里，或者直接当页面素材：</p>
+    <ul>
+      <li><b>首页 hero 循环视频</b>：水墨山河 / 印章落章 / 云气流动，导 8–12 秒 MP4（无音轨），<code>&lt;video autoplay muted loop playsinline&gt;</code> 压在 hero 上，替换现在的静态 SVG。移动端降级回 SVG。</li>
+      <li><b>地标 3 秒运镜短片</b>：详情页顶部的"到达感"，比静态图强很多；但要先有图源。</li>
+      <li><b>缺图占位与封面</b>：现在 <code>home.html</code> 里没缩略图就显示 <code>card-placeholder</code> 的一个字，可以用 AI 生图给每个作品出一张统一风格的封面（宣纸+朱砂调性）。</li>
+      <li><b>UI 音效</b>：落章"啪"、翻页、朱笔画线——只在明确交互（点按钮）时触发，默认静音，不自动播。</li>
+    </ul>
+    <p>代价：视频要进 <code>uploads/</code> 或对象存储，首页会多几百 KB 到 2MB 的流量；<code>prefers-reduced-motion</code> 下必须换回静态图。所以建议<b>先做 CSS 动效（上面的 01–08），素材视频作为二期</b>——因为动效是零带宽、零依赖，而视频是"好看但要养"。</p>
+  </section>
+
+</main>
+
+<script>
+(function(){
+  "use strict";
+  var root = document.documentElement;
+
+  /* 总开关 */
+  var toggle = document.getElementById('motion-toggle');
+  toggle.addEventListener('change', function(){
+    root.classList.toggle('no-motion', !toggle.checked);
+  });
+
+  /* 卡片入场 */
+  var cardIO = new IntersectionObserver(function(entries){
+    entries.forEach(function(e){
+      if(e.isIntersecting){ e.target.classList.add('is-in'); cardIO.unobserve(e.target); }
+    });
+  }, {threshold:0.14});
+  document.querySelectorAll('.lab-card').forEach(function(el){ cardIO.observe(el); });
+
+  /* 05 卷轴展开（观察器 root 是这个滚动框） */
+  var stage = document.getElementById('reveal-stage');
+  function bindReveal(){
+    var items = Array.prototype.slice.call(stage.querySelectorAll('.reveal-item'));
+    items.forEach(function(el){ el.classList.remove('is-in'); });
+    stage.scrollTop = 0;
+    function paint(){
+      var rootTop = stage.getBoundingClientRect().top;
+      var h = stage.clientHeight;
+      items.forEach(function(el){
+        var r = el.getBoundingClientRect();
+        var top = r.top - rootTop;
+        if(top < h - 24 && top + r.height > 0) el.classList.add('is-in');
+        else if(top >= h - 24) el.classList.remove('is-in');
+      });
+    }
+    stage.onscroll = paint;
+    paint();
+  }
+  bindReveal();
+
+  /* 01 钤印 */
+  var seal = document.getElementById('seal'), ring = document.getElementById('seal-ring');
+  function dropSeal(){
+    seal.classList.remove('is-drop'); ring.classList.remove('is-drop');
+    void seal.offsetWidth;
+    seal.classList.add('is-drop'); ring.classList.add('is-drop');
+  }
+  document.getElementById('seal-trigger').addEventListener('click', dropSeal);
+
+  /* 08 数字滚动 */
+  function runCount(){
+    document.querySelectorAll('[data-count]').forEach(function(el){
+      var target = parseInt(el.getAttribute('data-count'), 10) || 0;
+      var start = performance.now(), dur = 950;
+      function step(now){
+        var p = Math.min((now - start) / dur, 1);
+        var eased = 1 - Math.pow(1 - p, 3);
+        el.textContent = Math.round(target * eased).toLocaleString('zh-CN');
+        if(p < 1) requestAnimationFrame(step);
+        else el.textContent = target.toLocaleString('zh-CN');
+      }
+      el.textContent = '0';
+      requestAnimationFrame(step);
+    });
+  }
+
+  /* 重播 */
+  document.querySelectorAll('[data-replay]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      switch(btn.getAttribute('data-replay')){
+        case 'seal': dropSeal(); break;
+        case 'reveal': bindReveal(); break;
+        case 'count': runCount(); break;
+        case 'ink':
+        case 'inkload':
+        case 'pulse':
+        case 'flip':
+        case 'brush':
+          /* 关键帧动画重播：强制重排后重建元素 */
+          var scope = btn.closest('.lab-card');
+          var stageEl = scope.querySelector('.lab-stage');
+          var clone = stageEl.cloneNode(true);
+          stageEl.parentNode.replaceChild(clone, stageEl);
+          if(btn.getAttribute('data-replay') === 'reveal'){ /* 已单独处理 */ }
+          break;
+      }
+    });
+  });
+
+  /* 首次进入视野时跑一次数字 */
+  var statBox = document.querySelector('.stat-row');
+  if(statBox){
+    var one = new IntersectionObserver(function(es){
+      es.forEach(function(e){ if(e.isIntersecting){ runCount(); one.unobserve(e.target); } });
+    }, {threshold:0.4});
+    one.observe(statBox);
+  }
+})();
+</script>
+</body>
+</html>

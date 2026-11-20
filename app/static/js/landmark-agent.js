@@ -44,6 +44,7 @@
     resultEl.classList.add("hidden");
     resultEl.textContent = "";
     statusEl.textContent = "AI 正在解析输入、核实资料并生成条目……约需 10-40 秒，请勿关闭页面。";
+    statusEl.classList.add("is-busy");
 
     fetch("/api/v1/agent/landmarks/intake", {
       method: "POST",
@@ -63,10 +64,12 @@
       })
       .then(function (data) {
         statusEl.textContent = "";
+        statusEl.classList.remove("is-busy");
         renderResult(data);
       })
       .catch(function (error) {
         statusEl.textContent = "";
+        statusEl.classList.remove("is-busy");
         if (error.status === 503) {
           errorEl.textContent = error.message + " ";
           var link = el("a", null, "前往个人密钥页");
@@ -78,6 +81,7 @@
       })
       .finally(function () {
         submitBtn.disabled = false;
+        statusEl.classList.remove("is-busy");
       });
   });
 
@@ -90,7 +94,7 @@
     titleBox.appendChild(el("h2", null, data.landmark_name));
     titleBox.appendChild(el("p", "result-subtitle", "《" + data.work_title + "》 · " + ipTypeLabel(data.ip_type)));
     head.appendChild(titleBox);
-    head.appendChild(el("span", "badge result-badge", "候选待审核"));
+    head.appendChild(el("span", "badge result-badge seal-stamp", "候选待审核"));
     resultEl.appendChild(head);
 
     var facts = el("dl", "result-facts");

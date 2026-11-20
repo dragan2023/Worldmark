@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2">{% endblock %}
 {% block content %}
     <main class="catalog-shell">
       <h1>搜索地标</h1>
@@ -11,7 +11,7 @@
       </section>
 
       {% if query %}
-      <p class="intro" role="status">「{{ query }}」找到 {{ total }} 个已发布地标{% if total_pages > 1 %} · 第 {{ page }}/{{ total_pages }} 页{% endif %}。</p>
+      <p class="intro" role="status">「{{ query }}」找到 <span class="count-up" data-count="{{ total }}">{{ total }}</span> 个已发布地标{% if total_pages > 1 %} · 第 {{ page }}/{{ total_pages }} 页{% endif %}。</p>
       {% if items %}
       <section class="landmark-grid" aria-label="搜索结果">
         {% for item in items %}

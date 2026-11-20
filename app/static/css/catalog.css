@@ -19,6 +19,39 @@
 .hero-search-block .home-search form{max-width:none}
 .hero-art{position:relative;margin:0;border:1.5px solid var(--ink);border-radius:12px;overflow:hidden;min-width:0}
 .hero-art svg{display:block;width:100%;height:clamp(120px,13vw,168px)}
+
+/* ---------- 02 水墨山峦呼吸 ----------
+   三层山脊各走不同周期（19s / 23s / 27s）的极缓位移，落日明暗呼吸，
+   墨气自底部浮起，宣纸点阵 48s 漂一格。静看几乎察觉不到，动起来整张纸是活的。 */
+.hero-art{isolation:isolate}
+.hero-art .hero-drift{
+  position:absolute;inset:-30%;z-index:2;pointer-events:none;opacity:.55;
+  background-image:radial-gradient(rgba(169,129,47,.16) 1px,transparent 1.6px);
+  background-size:22px 22px;
+  animation:heroPaperDrift 48s linear infinite;
+}
+.hero-art .hero-sun{transform-origin:726px 66px;animation:heroSun 7s ease-in-out infinite}
+.hero-art .hero-ridge-1{animation:heroRidge1 19s ease-in-out infinite}
+.hero-art .hero-ridge-2{animation:heroRidge2 23s ease-in-out infinite}
+.hero-art .hero-ridge-3{animation:heroRidge3 27s ease-in-out infinite}
+.hero-art .hero-mist{
+  position:absolute;left:-15%;right:-15%;bottom:0;height:34%;z-index:3;pointer-events:none;
+  background:linear-gradient(180deg,rgba(251,246,234,0),rgba(251,246,234,.42));
+  animation:heroMist 15s ease-in-out infinite;
+}
+.hero-art svg{position:relative;z-index:0}
+@keyframes heroPaperDrift{
+  0%{transform:translate3d(0,0,0)}
+  100%{transform:translate3d(-22px,-22px,0)}
+}
+@keyframes heroSun{
+  0%,100%{opacity:.86;transform:scale(1)}
+  50%{opacity:1;transform:scale(1.06)}
+}
+@keyframes heroRidge1{0%,100%{transform:translateX(0)}50%{transform:translateX(-9px)}}
+@keyframes heroRidge2{0%,100%{transform:translateX(0)}50%{transform:translateX(7px)}}
+@keyframes heroRidge3{0%,100%{transform:translateX(0)}50%{transform:translateX(-5px)}}
+@keyframes heroMist{0%,100%{transform:translateY(12%) scaleY(1)}50%{transform:translateY(0) scaleY(1.08)}}
 .hero-chip{
   position:absolute;left:16px;bottom:14px;display:inline-flex;align-items:center;gap:8px;
   font-family:var(--serif);font-size:12px;letter-spacing:.14em;color:var(--ink);
@@ -91,14 +124,33 @@
 .landmark-card{
   display:flex;flex-direction:column;background:var(--paper3);
   border:1.5px solid var(--line);border-radius:10px;overflow:hidden;
-  transition:transform .16s,border-color .16s,box-shadow .16s;
+  transition:transform .45s var(--ease-paper),border-color .25s,box-shadow .45s var(--ease-paper);
 }
-.landmark-card:hover{transform:translateY(-3px);border-color:var(--cinnabar);box-shadow:0 12px 26px rgba(38,34,28,.12)}
+/* 03 卡片翻览：纸片被指尖掀起一角（悬停抬升 + 反向微转 + 长阴影）
+   hover 能力媒体查询包裹：触屏不会「卡住抬起」；键盘聚焦同样可见 */
+@media(hover:hover){
+  .landmark-card:hover{
+    transform:translateY(-8px) rotate(-.6deg);border-color:var(--cinnabar);
+    box-shadow:0 18px 30px -14px rgba(38,34,28,.42);
+  }
+  .landmark-card:hover .card-media::before{transform:translateX(130%)}
+}
+.landmark-card:focus-within{
+  transform:translateY(-8px) rotate(-.6deg);border-color:var(--cinnabar);
+  box-shadow:0 18px 30px -14px rgba(38,34,28,.42);
+}
 .card-media{display:block;height:148px;position:relative;overflow:hidden;background:linear-gradient(150deg,#33565B,#6E8F7C 70%,#C9B87A)}
 .landmark-grid .landmark-card:nth-child(3n+2) .card-media{background:linear-gradient(150deg,#7A4A3A,#B58B4C 65%,#D8C98F)}
 .landmark-grid .landmark-card:nth-child(3n) .card-media{background:linear-gradient(150deg,#2E4057,#5F7A8C 70%,#C0CCC0)}
 .card-media img{width:100%;height:100%;object-fit:cover;display:block}
 .card-media:after{content:"";position:absolute;inset:0;background:linear-gradient(0deg,rgba(38,34,28,.16),transparent 45%)}
+/* 03 卡片翻览：悬停时一道斜向高光扫过封面（与上面的 :after 暗角分离，互不影响） */
+.card-media::before{
+  content:"";position:absolute;inset:0;z-index:1;pointer-events:none;
+  background:linear-gradient(115deg,transparent 35%,rgba(255,255,255,.5) 50%,transparent 65%);
+  transform:translateX(-130%);
+  transition:transform .75s var(--ease-paper);
+}
 .card-placeholder{
   position:absolute;left:50%;top:50%;transform:translate(-50%,-50%) rotate(5deg);
   display:grid;place-items:center;width:58px;height:58px;

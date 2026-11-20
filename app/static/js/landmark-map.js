@@ -200,6 +200,13 @@
       if (!entry) return;
       itemEntries.forEach(({ listItem: other }) => other && other.classList.remove('is-active'));
       listItem.classList.add('is-active');
+      // 07 朱砂脉冲：只让当前选中点脉冲，其余点位静止
+      itemEntries.forEach(({ marker: otherMarker }) => {
+        const pin = otherMarker && otherMarker.getElement();
+        if (pin) pin.classList.remove('is-focused');
+      });
+      const focusedPin = entry.marker.getElement();
+      if (focusedPin) focusedPin.classList.add('is-focused');
       map.flyTo([entry.item.latitude, entry.item.longitude], Math.max(map.getZoom(), 14), { duration: 0.8 });
       map.once('moveend', () => entry.marker.openPopup());
     });

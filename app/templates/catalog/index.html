@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2">{% endblock %}
 {% block content %}
     <main class="catalog-shell">
       <nav class="breadcrumb" aria-label="面包屑">
@@ -32,7 +32,7 @@
 
       {% if total %}
       <section class="catalog-toolbar" aria-label="目录工具">
-        <p>找到 {{ total }} 个已发布地标{% if total_pages > 1 %} · 第 {{ page }}/{{ total_pages }} 页{% endif %}</p>
+        <p>找到 <span class="count-up" data-count="{{ total }}">{{ total }}</span> 个已发布地标{% if total_pages > 1 %} · 第 {{ page }}/{{ total_pages }} 页{% endif %}</p>
         <div><a class="export-link" href="/maps/{{ module }}?{{ map_query }}">在地图上查看</a></div>
       </section>
 

@@ -296,3 +296,71 @@ a.auth-name:hover{color:#e8b64c}
 .record-feedback p{margin:2px 0}
 .record-actions{margin:12px 0 0}
 .error-actions{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-top:18px}
+
+/* ============================================================
+   动效层（花活动效 01 / 04 / 05 / 06 / 08 —— 页级共享部分）
+   约束：只动 opacity / transform / clip-path / background-position，
+   不触发布局重排；全部受文件内既有的 prefers-reduced-motion 兜底约束。
+   页面级动效（02 首页水墨、03 卡片、07 地图）在对应页面样式里。
+   ============================================================ */
+:root{
+  --ease-paper:cubic-bezier(.22,1,.36,1);
+  --ease-seal:cubic-bezier(.34,1.56,.64,1);
+}
+
+/* ---------- 01 钤印落章：关键帧（配色/尺寸由使用方决定） ---------- */
+@keyframes sealDrop{
+  0%{transform:scale(1.75) rotate(-14deg);opacity:0}
+  55%{transform:scale(.94) rotate(-3deg);opacity:1}
+  76%{transform:scale(1.04) rotate(-4deg)}
+  100%{transform:scale(1) rotate(-3.5deg);opacity:1}
+}
+.seal-stamp{animation:sealDrop .62s var(--ease-seal) both;transform-origin:50% 50%}
+
+/* ---------- 04 朱笔描线：导航 ---------- */
+.site-nav a{position:relative;-webkit-tap-highlight-color:transparent}
+.site-nav a::after{
+  content:"";position:absolute;left:12px;right:12px;bottom:6px;height:2px;border-radius:2px;
+  background:var(--cinnabar);
+  transform:scaleX(0);transform-origin:left center;
+  transition:transform .34s var(--ease-paper);
+}
+.site-nav a:focus-visible::after{transform:scaleX(1)}
+.site-nav a[aria-current="page"]::after{transform:scaleX(1);background:var(--paper2)}
+@media(hover:hover){
+  .site-nav a:hover::after{transform:scaleX(1)}
+}
+
+/* ---------- 06 墨滴加载：由 motion.js 注入 .ink-dots ---------- */
+.ink-dots{display:inline-flex;align-items:flex-end;gap:5px;vertical-align:-1px;margin-right:9px}
+.ink-dots i{
+  display:block;width:7px;height:7px;border-radius:50%;
+  background:var(--ink);opacity:.8;
+  animation:inkDrop 1.35s var(--ease-paper) infinite;
+}
+.ink-dots i:nth-child(2){animation-delay:.16s;background:var(--indigo)}
+.ink-dots i:nth-child(3){animation-delay:.32s;background:var(--cinnabar)}
+@keyframes inkDrop{
+  0%{transform:translateY(0) scale(.6);opacity:.4;border-radius:50% 50% 50% 50%}
+  38%{transform:translateY(-9px) scale(1);opacity:1;border-radius:50% 50% 45% 55%}
+  72%{transform:translateY(0) scale(1.2,.72);opacity:.7;border-radius:52% 48% 40% 60%}
+  100%{transform:translateY(0) scale(.6);opacity:.4;border-radius:50% 50% 50% 50%}
+}
+
+/* ---------- 05 卷轴展开：只在 JS 就绪后才隐藏内容 ----------
+   html.has-reveal 由 motion.js 在成功建立观察器之后才加上；
+   JS 未加载 / 观察器失败 / prefers-reduced-motion 时内容默认可见。 */
+html.has-reveal [data-reveal]{
+  clip-path:inset(0 0 100% 0);opacity:0;transform:translateY(-6px);
+  transition:clip-path .72s var(--ease-paper),transform .72s var(--ease-paper),opacity .5s var(--ease-paper);
+  transition-delay:calc(var(--reveal-i,0) * 45ms);
+}
+html.has-reveal [data-reveal].is-in{clip-path:inset(0 0 0 0);opacity:1;transform:none}
+
+/* ---------- 08 数字滚动 ---------- */
+.count-up{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+
+/* 动效兜底：系统要求减少动态时，05 的隐藏态一并取消 */
+@media(prefers-reduced-motion:reduce){
+  html.has-reveal [data-reveal]{clip-path:none!important;opacity:1!important;transform:none!important}
+}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css"><link rel="stylesheet" href="/static/css/itinerary.css">{% if has_map_data and map_tile_url %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endif %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2"><link rel="stylesheet" href="/static/css/itinerary.css">{% if has_map_data and map_tile_url %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endif %}{% endblock %}
 {% block content %}
     <main class="itinerary-shell">
       <a class="back-link" href="/itineraries">← 返回我的行程</a>

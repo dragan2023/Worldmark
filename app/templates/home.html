@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2">{% endblock %}
 {% block content %}
     <main class="page-shell">
       <section class="home-hero" aria-label="山河印迹">
@@ -9,13 +9,15 @@
         </div>
         <div class="hero-search-block">
           <div class="hero-art" aria-hidden="true">
+            <div class="hero-drift"></div>
             <svg viewBox="0 0 880 200" preserveAspectRatio="xMidYMid slice">
               <rect width="880" height="200" fill="#EDE4CE"/>
-              <circle cx="726" cy="66" r="30" fill="#B5382A" opacity=".88"/>
-              <path d="M-10 168 Q150 78 320 146 T560 130 Q680 92 820 146 T900 132 V206 H-10 Z" fill="#33565B" opacity=".22"/>
-              <path d="M-10 182 Q180 106 400 170 T680 156 Q780 122 900 170 V208 H-10 Z" fill="#33565B" opacity=".4"/>
-              <path d="M-10 194 Q240 140 480 190 T900 186 V210 H-10 Z" fill="#26221C" opacity=".6"/>
+              <circle class="hero-sun" cx="726" cy="66" r="30" fill="#B5382A" opacity=".88"/>
+              <path class="hero-ridge-1" d="M-10 168 Q150 78 320 146 T560 130 Q680 92 820 146 T900 132 V206 H-10 Z" fill="#33565B" opacity=".22"/>
+              <path class="hero-ridge-2" d="M-10 182 Q180 106 400 170 T680 156 Q780 122 900 170 V208 H-10 Z" fill="#33565B" opacity=".4"/>
+              <path class="hero-ridge-3" d="M-10 194 Q240 140 480 190 T900 186 V210 H-10 Z" fill="#26221C" opacity=".6"/>
             </svg>
+            <div class="hero-mist"></div>
           </div>
           <p class="hero-line">一步一印 · 走进书里的山河</p>
           <div class="home-search">

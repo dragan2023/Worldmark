@@ -31,6 +31,13 @@
 .result-title h2{font-size:24px}
 .result-subtitle{color:var(--muted);margin:4px 0 0}
 .result-badge{background:rgba(169,129,47,.14);border-color:var(--gold);color:var(--gold-ink);font-weight:700}
+/* 01 钤印落章：AI 入库成功、生成候选条目时，「候选待审核」当印章砸下。
+   关键帧 sealDrop 定义在 site.css 的动效层。 */
+.result-badge.seal-stamp{
+  background:var(--cinnabar);border-color:var(--cinnabar);color:var(--paper2);
+  border-radius:4px;padding:5px 14px;letter-spacing:.18em;
+  box-shadow:inset 0 0 0 2px rgba(251,246,234,.34),0 2px 6px rgba(181,56,42,.28);
+}
 
 .result-facts{display:grid;grid-template-columns:auto 1fr;gap:6px 16px;margin:18px 0 0;align-items:baseline}
 .result-facts dt{font-weight:700;color:var(--ink2);font-family:var(--serif)}
