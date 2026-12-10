@@ -17,6 +17,8 @@ from app.core.auth import (
     ACCESS_TOKEN_COOKIE,
     CurrentMember,
     create_access_token,
+    create_refresh_token,
+    decode_refresh_token,
     get_current_member,
 )
 from app.core.config import get_settings
@@ -60,7 +62,11 @@ def _set_auth_cookie(response: Response, token: str) -> None:
     )
 
 
-def _user_payload(user: User, token: str | None = None) -> dict[str, object]:
+class RefreshRequest(BaseModel):
+    refresh_token: str = Field(min_length=16, max_length=2048)
+
+
+def _user_payload(user: User, token: str | None = None, refresh_token: str | None = None) -> dict[str, object]:
     # 与 get_current_member 使用同一个有效角色解析，保证 /me 与授权一致。
     role = effective_role(user.role, user.is_admin)
     payload: dict[str, object] = {
@@ -74,6 +80,8 @@ def _user_payload(user: User, token: str | None = None) -> dict[str, object]:
     }
     if token is not None:
         payload["token"] = token
+    if refresh_token is not None:
+        payload["refresh_token"] = refresh_token
     return payload
 
 
@@ -125,8 +133,9 @@ def register(payload: RegisterRequest, response: Response, db: Session = Depends
     db.refresh(user)
 
     token = create_access_token(user.id)
+    refresh = create_refresh_token(user.id)
     _set_auth_cookie(response, token)
-    return _user_payload(user, token=token)
+    return _user_payload(user, token=token, refresh_token=refresh)
 
 
 @router.post("/login")
@@ -159,8 +168,30 @@ def login(
     db.refresh(user)
 
     token = create_access_token(user.id)
+    refresh = create_refresh_token(user.id)
     _set_auth_cookie(response, token)
-    return _user_payload(user, token=token)
+    return _user_payload(user, token=token, refresh_token=refresh)
+
+
+@router.post("/refresh")
+def refresh_access_token(
+    payload: RefreshRequest,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    """移动端使用 Refresh Token 换取新的 Access Token（静默续期）。"""
+    user_id = decode_refresh_token(payload.refresh_token)
+    if user_id is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="刷新令牌无效或已过期，请重新登录。")
+    user = db.scalar(select(User).options(selectinload(User.membership)).where(User.id == user_id))
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="用户不存在。")
+    if user.status == UserStatus.BANNED.value:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该账号已被封禁。")
+    new_token = create_access_token(user.id)
+    new_refresh = create_refresh_token(user.id)
+    _set_auth_cookie(response, new_token)
+    return _user_payload(user, token=new_token, refresh_token=new_refresh)
 
 
 @router.post("/logout")

@@ -1,4 +1,5 @@
 from app.models.base import Base
+from app.models.companion import LandmarkAudioGuide, LandmarkCheckin, UserAudioUnlock
 from app.models.contribution import LandmarkContribution
 from app.models.credits import (
     CreditTransaction,

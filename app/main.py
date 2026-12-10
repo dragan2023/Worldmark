@@ -5,6 +5,7 @@ import uuid
 from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, Request, Response
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -28,6 +29,7 @@ from app.api.maps import router as maps_router
 from app.api.routes import router as routes_router
 from app.api.admin_routes import router as admin_routes_router
 from app.api.meta import router as meta_router
+from app.api.companion import router as companion_router
 from app.api.wallet import router as wallet_router
 from app.web.agent import router as agent_web_router
 from app.web.admin import router as admin_web_router
@@ -54,6 +56,13 @@ logger = logging.getLogger("app.http")
 
 def create_app() -> FastAPI:
     app = FastAPI(title="IP 地标旅游应用", version="0.1.0")
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     static_directory = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_directory)), name="static")
 
@@ -103,6 +112,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_routes_router)
     app.include_router(auth_router)
     app.include_router(wallet_router)
+    app.include_router(companion_router)
     app.include_router(user_keys_router)
     app.include_router(contributor_router)
     app.include_router(me_contributions_router)

@@ -192,6 +192,30 @@ def require_page_role(minimum: str | UserRole):
     return dependency
 
 
+def create_refresh_token(user_id: int, settings: Settings | None = None, *, days: int = 30) -> str:
+    """签发移动端长效刷新令牌（30 天），与短期 Access Token 分离。"""
+    resolved = settings or get_settings()
+    now = datetime.now(UTC)
+    payload = {
+        "sub": str(user_id),
+        "typ": "refresh",
+        "iat": int(now.timestamp()),
+        "exp": int((now + timedelta(days=days)).timestamp()),
+    }
+    return jwt.encode(payload, resolved.app_secret_key.get_secret_value(), algorithm="HS256")
+
+
+def decode_refresh_token(token: str, settings: Settings | None = None) -> int | None:
+    resolved = settings or get_settings()
+    try:
+        payload = jwt.decode(token, resolved.app_secret_key.get_secret_value(), algorithms=["HS256"])
+        if payload.get("typ") != "refresh":
+            return None
+        return int(payload["sub"])
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError):
+        return None
+
+
 def require_admin(
     x_admin_token: str | None = Header(default=None),
     member: CurrentMember = Depends(get_current_member),

@@ -35,3 +35,7 @@ uploads/
 
 # 本地安装的美团酒旅 Skill（含独立 npm 缓存，不入库）
 .vendor/
+
+# Mobile (Expo / Node)
+node_modules/
+.expo/

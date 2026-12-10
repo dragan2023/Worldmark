@@ -184,6 +184,116 @@ class ItineraryExportService:
         for index, width in enumerate((16, 14, 18, 34, 36, 52, 16), start=1): sheet.column_dimensions[chr(64 + index)].width = width
         sheet.freeze_panes = "A3"; sheet.auto_filter.ref = f"A2:G{sheet.max_row}"
 
+    def export_pdf(self, itinerary: Itinerary) -> ItineraryExportFile:
+        """导出国风杂志排版多页 PDF 巡礼手账（基于 Pillow 宣纸配色与系统 CJK 字体，零外部二进制依赖）。"""
+        from pathlib import Path
+        from PIL import Image, ImageDraw, ImageFont
+
+        width, height = 1240, 1754  # A4 150dpi
+        paper_bg = (250, 246, 238)  # 宣纸暖白
+        ink_main = (34, 34, 34)
+        ink_sub = (102, 102, 102)
+        seal_red = (168, 46, 39)
+        line_col = (214, 206, 192)
+
+        def load_font(size: int):
+            candidates = (
+                r"C:\Windows\Fonts\msyh.ttc",
+                r"C:\Windows\Fonts\simhei.ttf",
+                r"C:\Windows\Fonts\simsun.ttc",
+                "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            )
+            for path in candidates:
+                if Path(path).exists():
+                    try:
+                        return ImageFont.truetype(path, size=size)
+                    except OSError:
+                        continue
+            return ImageFont.load_default()
+
+        font_title = load_font(44)
+        font_h2 = load_font(28)
+        font_body = load_font(22)
+        font_meta = load_font(18)
+
+        def wrap_text(text: str, max_chars: int = 44) -> list[str]:
+            lines: list[str] = []
+            for para in (text or "").splitlines():
+                chunk = para.strip()
+                if not chunk:
+                    continue
+                while len(chunk) > max_chars:
+                    lines.append(chunk[:max_chars])
+                    chunk = chunk[max_chars:]
+                if chunk:
+                    lines.append(chunk)
+            return lines or [""]
+
+        pages: list[Image.Image] = []
+
+        def new_page() -> tuple[Image.Image, ImageDraw.ImageDraw, int]:
+            img = Image.new("RGB", (width, height), paper_bg)
+            draw = ImageDraw.Draw(img)
+            # 页眉装饰线与「山河印迹」印章角标
+            draw.rectangle((64, 56, 114, 106), fill=seal_red)
+            draw.text((77, 66), "印", fill=(255, 255, 255), font=font_h2)
+            draw.text((130, 68), "山河印迹 · WORLDMARK 文化 IP 巡礼手账", fill=ink_sub, font=font_meta)
+            draw.line((64, 124, width - 64, 124), fill=line_col, width=2)
+            pages.append(img)
+            return img, draw, 156
+
+        _, draw, y = new_page()
+        draw.text((64, y), itinerary.title[:36], fill=ink_main, font=font_title)
+        y += 66
+        meta_line = (
+            f"目的地：{itinerary.destination_city or '待确认'}  |  "
+            f"日期：{itinerary.start_date.isoformat()} 至 {itinerary.end_date.isoformat()}  |  "
+            f"同行人数：{itinerary.traveler_count} 人"
+        )
+        draw.text((64, y), meta_line, fill=ink_sub, font=font_meta)
+        y += 42
+        draw.text((64, y), "※ 价格与班次仅作参考，请以出行前官方实时信息为准。", fill=seal_red, font=font_meta)
+        y += 46
+
+        for day in sorted(itinerary.days, key=lambda item: item.day_number):
+            if y > height - 260:
+                _, draw, y = new_page()
+            draw.line((64, y, width - 64, y), fill=line_col, width=2)
+            y += 18
+            draw.text(
+                (64, y),
+                f"第 {day.day_number} 天  ·  {day.itinerary_date.isoformat()}",
+                fill=seal_red,
+                font=font_h2,
+            )
+            y += 44
+            for line in wrap_text(day.summary or "", max_chars=46)[:4]:
+                draw.text((64, y), line, fill=ink_sub, font=font_body)
+                y += 32
+            y += 12
+            for stop in sorted(day.stops, key=lambda item: item.stop_order):
+                if y > height - 200:
+                    _, draw, y = new_page()
+                lm_name = stop.landmark.name if stop.landmark else f"地标 #{stop.landmark_id}"
+                work_title = stop.landmark.ip_work.title if (stop.landmark and stop.landmark.ip_work) else ""
+                addr = (stop.landmark.location.normalized_address if (stop.landmark and stop.landmark.location) else "") or ""
+                header = f"{stop.time_slot or '待定'}  {lm_name}" + (f"（《{work_title}》）" if work_title else "")
+                draw.text((84, y), header[:46], fill=ink_main, font=font_body)
+                y += 32
+                if addr:
+                    draw.text((104, y), f"地址：{addr[:52]}", fill=ink_sub, font=font_meta)
+                    y += 26
+                if stop.selection_reason:
+                    for line in wrap_text(f"巡礼看点：{stop.selection_reason}", max_chars=48)[:3]:
+                        draw.text((104, y), line, fill=ink_sub, font=font_meta)
+                        y += 26
+                y += 14
+
+        output = io.BytesIO()
+        pages[0].save(output, format="PDF", resolution=150.0, save_all=True, append_images=pages[1:])
+        return ItineraryExportFile(output.getvalue(), "application/pdf", self._filename(itinerary, "pdf"))
+
     @staticmethod
     def _filename(itinerary: Itinerary, extension: str) -> str:
         return f"itinerary-{itinerary.id}-{date.today().isoformat()}.{extension}"

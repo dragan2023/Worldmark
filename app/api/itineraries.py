@@ -479,8 +479,29 @@ def export_itinerary(
     except ItineraryNotFound as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     service = ItineraryExportService(db)
-    exporters = {"html": service.export_html, "docx": service.export_docx, "xlsx": service.export_xlsx}
+    exporters = {
+        "html": service.export_html,
+        "docx": service.export_docx,
+        "xlsx": service.export_xlsx,
+        "pdf": service.export_pdf,
+    }
     if file_format not in exporters:
         raise HTTPException(status_code=404, detail="Unsupported itinerary export format.")
+    if file_format == "pdf" and _needs_platform_credits(db, member):
+        from app.services.credits_service import COST_PDF_EXPORT
+
+        pro_active, _ = CreditsService(db).pro_status(_user_id(member))
+        if not pro_active:
+            try:
+                CreditsService(db).charge_credits(
+                    _user_id(member),
+                    COST_PDF_EXPORT,
+                    reason=CreditTransactionReason.PDF_EXPORT.value,
+                    ref_type="itinerary",
+                    ref_id=str(itinerary.id),
+                    note=f"导出《{itinerary.title}》巡礼手账 PDF",
+                )
+            except InsufficientCreditsError as exc:
+                raise HTTPException(status_code=402, detail=_credits_error_detail(exc)) from exc
     file = exporters[file_format](itinerary)
     return Response(content=file.content, media_type=file.media_type, headers={"Content-Disposition": f'attachment; filename="{file.filename}"'})
