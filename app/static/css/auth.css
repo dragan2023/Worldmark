@@ -96,20 +96,22 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  color: var(--muted, #6f6353);
+  color: rgba(246, 241, 229, 0.9);
 }
 
 .auth-logout {
-  padding: 3px 10px;
-  border: 1px solid var(--line2, #cfc4ad);
+  padding: 4px 12px;
+  border: 1px solid rgba(246, 241, 229, 0.5);
   border-radius: 999px;
-  background: transparent;
+  background: rgba(255, 255, 255, 0.06);
   font-size: 12px;
   cursor: pointer;
-  color: var(--ink, #2b2620);
+  color: #f6f1e5;
+  transition: all 0.15s ease;
 }
 
 .auth-logout:hover {
   border-color: var(--cinnabar, #b03a2e);
-  color: var(--cinnabar, #b03a2e);
+  background: rgba(176, 58, 46, 0.35);
+  color: #ffffff;
 }
