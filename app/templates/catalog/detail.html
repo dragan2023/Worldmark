@@ -2,9 +2,11 @@
 {% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=3">{% endblock %}
 {% block content %}
     <main class="catalog-shell detail-shell">
+      {% set _mod_map = {'literature': ('literature', '文学地标'), 'game': ('games', '游戏地标'), 'screen': ('screen', '影视地标'), 'anime': ('anime', '动漫地标'), 'history': ('history', '史韵地标'), 'music': ('music', '音律地标'), 'folklore': ('folklore', '非遗地标')} %}
+      {% set _mod = _mod_map.get(item.ip_type.value, ('literature', '文学地标')) %}
       <nav class="breadcrumb" aria-label="面包屑">
         <a href="/">首页</a><span aria-hidden="true">/</span>
-        <a href="/{{ 'literature' if item.ip_type.value == 'literature' else 'games' if item.ip_type.value == 'game' else 'screen' }}">{{ '文学地标' if item.ip_type.value == 'literature' else '游戏地标' if item.ip_type.value == 'game' else '影视地标' }}</a><span aria-hidden="true">/</span>
+        <a href="/{{ _mod[0] }}">{{ _mod[1] }}</a><span aria-hidden="true">/</span>
         <a href="/works/{{ item.work_id }}">{{ item.work_title }}</a><span aria-hidden="true">/</span><span>{{ item.name }}</span>
       </nav>
 
@@ -16,7 +18,10 @@
           <div class="detail-actions">
             <a class="primary-button" href="/itineraries/new?landmark_id={{ item.id }}">加入行程</a>
             <a class="secondary-button" href="{{ map_url }}">在地图查看</a>
+            <button type="button" class="secondary-button" id="btn-checkin" data-landmark-id="{{ item.id }}">打卡点亮山河印章</button>
+            <button type="button" class="secondary-button" id="btn-audio-guide" data-landmark-id="{{ item.id }}">AI 伴游讲解</button>
           </div>
+          <div id="companion-panel" class="companion-panel hidden" aria-live="polite"></div>
         </div>
       </div>
 
@@ -36,4 +41,75 @@
       <p class="disclaimer">地标信息仅供行前参考，请以现场公告和官方渠道为准。</p>
     </main>
 {% endblock %}
-{% block scripts %}<script src="/static/js/lightbox.js"></script><script src="/static/js/landmark-album.js"></script>{% endblock %}
+{% block scripts %}
+<script src="/static/js/lightbox.js"></script>
+<script src="/static/js/landmark-album.js"></script>
+<script>
+  (function () {
+    var panel = document.getElementById("companion-panel");
+    var btnCheckin = document.getElementById("btn-checkin");
+    var btnAudio = document.getElementById("btn-audio-guide");
+    function show(htmlText) {
+      panel.classList.remove("hidden");
+      panel.textContent = htmlText;
+    }
+    if (btnCheckin) {
+      btnCheckin.addEventListener("click", function () {
+        var id = Number(btnCheckin.dataset.landmarkId);
+        show("正在定位并点亮你的数字「山河印章」…");
+        function submit(lat, lng) {
+          fetch("/api/v1/companion/checkins", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ landmark_id: id, latitude: lat, longitude: lng })
+          }).then(function (r) {
+            if (r.status === 401) { window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname); return null; }
+            return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || "打卡失败"); return d; });
+          }).then(function (d) {
+            if (!d) return;
+            show((d.verified_onsite ? "✅ 实地 GPS 认证山河印章已点亮：" : "✅ 云打卡印章已记录：") + d.stamp_title);
+          }).catch(function (e) { show(e.message); });
+        }
+        if (navigator.geolocation) {
+          navigator.geolocation.getCurrentPosition(
+            function (pos) { submit(pos.coords.latitude, pos.coords.longitude); },
+            function () { submit(null, null); },
+            { timeout: 5000 }
+          );
+        } else { submit(null, null); }
+      });
+    }
+    if (btnAudio) {
+      btnAudio.addEventListener("click", function () {
+        var id = Number(btnAudio.dataset.landmarkId);
+        show("正在加载 AI 伴游语音讲解…");
+        fetch("/api/v1/companion/landmarks/" + id + "/audio-guide", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ style: "storyteller" })
+        }).then(function (r) {
+          if (r.status === 401) { window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname); return null; }
+          return r.json().then(function (d) {
+            if (!r.ok) {
+              var msg = (d.detail && d.detail.message) || d.detail || "无法获取伴游讲解";
+              throw new Error(msg);
+            }
+            return d;
+          });
+        }).then(function (d) {
+          if (!d) return;
+          show("🎧 AI 伴游讲解（" + (d.cache_hit ? "缓存秒开" : "实时生成") + "）：\n" + d.script_text);
+          if ("speechSynthesis" in window) {
+            window.speechSynthesis.cancel();
+            var u = new SpeechSynthesisUtterance(d.script_text);
+            u.lang = "zh-CN";
+            window.speechSynthesis.speak(u);
+          }
+        }).catch(function (e) { show(e.message); });
+      });
+    }
+  })();
+</script>
+{% endblock %}

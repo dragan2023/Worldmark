@@ -12,7 +12,7 @@ def test_itinerary_form_defaults_to_basic_endpoint_with_optional_enhancement():
     assert 'id="fallback-button"' in template
     assert "requestSubmit" in script
     assert "/api/v1/itineraries/finalize" in script  # 仅在勾选增强时使用
-    assert "const endpoint = enhanced ? '/api/v1/itineraries/finalize' : '/api/v1/itineraries'" in script
+    assert "enhanced ? '/api/v1/itineraries/finalize/stream' : '/api/v1/itineraries/stream'" in script
     assert "/choice-preview" not in script
     assert "meituan_plan_content" not in script
     assert "data.transport.legs" not in script

@@ -30,11 +30,40 @@
         </div>
       </section>
 
-      <section class="module-grid" aria-label="地标模块">
-        <article><h2><a href="/literature">文学地标</a></h2><p>循着书名、作者与故事发生地，查找可核验的现实地点。</p></article>
-        <article><h2><a href="/games">游戏地标</a></h2><p>发现游戏取景、灵感与文化关联地点。</p></article>
-        <article><h2><a href="/screen">影视地标</a></h2><p>寻找电影、电视剧和纪录片中的场景地点。</p></article>
+      <section class="pass-banner" aria-label="山河行帖与共创激励">
+        <div class="pass-banner-text">
+          <h2>「山河行帖」已上线：新用户注册即赠 1 张（1 天 Pro 完整权限 + 30 积分）</h2>
+          <p>通过自然语言参与共创并审核上架 1 个文化 IP 地标，再赠 1 张「山河行帖」，支持囤积与叠加激活。</p>
+        </div>
+        <div class="pass-banner-actions">
+          <a class="pass-btn-primary" href="/account/wallet">查看我的山河行帖</a>
+          <a class="pass-btn-secondary" href="/intake">参与共创赚行帖</a>
+        </div>
       </section>
+
+      <section class="module-grid-seven" aria-label="七大文化 IP 地标模块">
+        <article><h2><a href="/literature">文学地标</a></h2><p>循着书名、作者与故事发生地，查找可核验的现实地点。</p></article>
+        <article><h2><a href="/games">游戏地标</a></h2><p>发现游戏取景、古建原型与文化关联地点。</p></article>
+        <article><h2><a href="/screen">影视地标</a></h2><p>寻找电影、电视剧和纪录片中的名场面实景。</p></article>
+        <article><h2><a href="/anime">动漫地标</a></h2><p>二次元与国漫圣地巡礼，打卡动画里的现实街景。</p></article>
+        <article><h2><a href="/history">史韵地标</a></h2><p>追寻历史人物足迹、诗词名篇与千古典故发生地。</p></article>
+        <article><h2><a href="/music">音律地标</a></h2><p>探访经典歌曲、MV 取景地与城市音乐巡礼坐标。</p></article>
+        <article><h2><a href="/folklore">非遗地标</a></h2><p>走进传统民俗节庆、国宝古建与非遗技艺发源地。</p></article>
+      </section>
+
+      {% if featured_routes %}
+      <div class="section-heading"><h2>官方主题路线</h2><a href="/routes">查看全部 {{ total_routes }} 条路线 →</a></div>
+      <section class="route-preview-grid" aria-label="官方主题路线">
+        {% for route in featured_routes %}
+        <article class="route-preview-card">
+          <p class="card-meta">{{ route.duration_text or '推荐巡礼线' }} · 共 {{ route.stops|length }} 站</p>
+          <h3><a href="/routes/{{ route.id }}">{{ route.title }}</a></h3>
+          {% if route.summary %}<p>{{ route.summary }}</p>{% endif %}
+          <p class="route-preview-stops">{% for stop in route.stops %}{{ stop.landmark_name }}{% if not loop.last %} → {% endif %}{% endfor %}</p>
+        </article>
+        {% endfor %}
+      </section>
+      {% endif %}
 
       {% if featured %}
       <div class="section-heading"><h2>精选地标</h2><a href="/search">查看全部 →</a></div>

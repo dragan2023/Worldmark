@@ -26,7 +26,7 @@
         {% endif %}
       </div>
       {% endif %}
-      <div class="export-actions"><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/html">导出 HTML</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/docx">导出 DOCX</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/xlsx">导出 XLSX</a></div>
+      <div class="export-actions"><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/pdf">导出 PDF 手账</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/html">导出 HTML</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/docx">导出 DOCX</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/xlsx">导出 XLSX</a><a href="/api/v1/companion/itineraries/{{ itinerary.id }}/offline-pack" target="_blank">离线巡礼包 JSON</a></div>
 
       <section class="itinerary-editor" id="itinerary-editor" aria-labelledby="editor-heading">
         <details>
