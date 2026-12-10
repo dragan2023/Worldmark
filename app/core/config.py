@@ -41,7 +41,6 @@ class Settings(BaseSettings):
     amap_web_service_api_key: SecretStr | None = None
     meituan_ht_token: SecretStr | None = None
     meituan_travel_token: SecretStr | None = None
-    search_provider: str = "deepseek_web_search"
     admin_api_token: SecretStr | None = None
     deepseek_api_key: SecretStr | None = None
     deepseek_base_url: str = "https://api.deepseek.com"

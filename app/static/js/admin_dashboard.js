@@ -172,6 +172,9 @@
       STATUS_LABELS[item.verification_status] || item.verification_status));
     if (item.published) badges.appendChild(el("span", "key-badge configured", "已发布"));
     if (item.deleted) badges.appendChild(el("span", "key-badge missing", "已删除"));
+    if (item.pending_album_count) {
+      badges.appendChild(el("span", "key-badge pending", "相册待审 " + item.pending_album_count + " 张"));
+    }
     head.appendChild(badges);
     card.appendChild(head);
 
@@ -186,7 +189,10 @@
       var approve = el("button", "primary-button", "通过");
       approve.type = "button";
       approve.addEventListener("click", function () {
-        var reason = window.prompt("核验说明（将记录为审核意见）：", "内容核验通过");
+        var hint = item.pending_album_count
+          ? "核验说明（将记录为审核意见；通过后相册 " + item.pending_album_count + " 张一并公开）："
+          : "核验说明（将记录为审核意见）：";
+        var reason = window.prompt(hint, "内容核验通过");
         if (reason === null) return;
         reviewLandmark(item, "verified", reason || "内容核验通过", approve);
       });
@@ -319,16 +325,17 @@
     fetchJson("/api/v1/admin/landmarks/" + item.id).then(function (result) {
       if (!result) { overlay.remove(); return; }
       if (!result.ok) { content.textContent = result.body.detail || "加载失败。"; return; }
-      renderDetail(content, result.body);
+      renderDetail(content, result.body, item.id);
     }).catch(function () { content.textContent = "网络错误。"; });
   }
 
-  function renderDetail(box, data) {
+  function renderDetail(box, data, landmarkId) {
     box.innerHTML = "";
 
     var meta = el("div", "lm-meta");
     meta.appendChild(el("p", null, "作品：《" + (data.work_title || "-") + "》" + (data.work_aliases ? "（别名：" + data.work_aliases + "）" : "")));
-    meta.appendChild(el("p", null, "IP 类型：" + (data.ip_type || "-") + " ｜ 地区：" + (data.region || "未知")));
+    meta.appendChild(el("p", null, "IP 类型：" + (data.ip_type || "-") + " ｜ 地区：" + (data.region || "未知") +
+      (data.landmark_kind ? " ｜ 地标类型：" + data.landmark_kind : "")));
     meta.appendChild(el("p", null, "地址：" + (data.address || "未提供")));
     meta.appendChild(el("p", null, "状态：" + (STATUS_LABELS[data.verification_status] || data.verification_status) +
       (data.published_at ? " ｜ 发布于 " + data.published_at.slice(0, 10) : "") +
@@ -362,36 +369,67 @@
       box.appendChild(el("p", "key-hint", "无来源记录。"));
     }
 
-    box.appendChild(el("h3", "lm-section-title", "图片（" + data.photos.length + " 张：正式图 / 用户上传 / AI 找图）"));
+    var published = data.photos.filter(function (photo) { return photo.review_state === "published"; });
+    var pendingPhotos = data.photos.filter(function (photo) { return photo.review_state === "pending"; });
+    var drafts = data.photos.filter(function (photo) { return photo.review_state === "draft"; });
+
+    var photoTitle = "图片（已发布 " + published.length + " 张";
+    if (pendingPhotos.length) photoTitle += " · 待审核 " + pendingPhotos.length + " 张";
+    if (drafts.length) photoTitle += " · 草稿 " + drafts.length + " 张";
+    box.appendChild(el("h3", "lm-section-title", photoTitle + "）"));
+
+    if (data.pending_album) {
+      var albumMeta = "相册已于 " + ((data.pending_album.submitted_at || "").slice(0, 16).replace("T", " ") || "未知时间") +
+        " 提交审核" + (data.pending_album.submitted_by ? "（提交人 " + data.pending_album.submitted_by + "）" : "") +
+        "。审核通过即按此版本公开，驳回则撤销本次相册提交。";
+      box.appendChild(el("p", "lm-album-note", albumMeta));
+    }
+
     if (data.photos.length) {
-      var grid = el("div", "lm-photos");
-      data.photos.forEach(function (photo) {
-        var cell = el("figure", "lm-photo");
-        if (photo.url) {
-          var img = el("img");
-          img.src = photo.url;
-          img.alt = photo.alt || "";
-          img.loading = "lazy";
-          cell.appendChild(img);
-        }
-        cell.appendChild(el("span", "key-badge " + (photo.kind === "published" ? "configured" : "missing"), photo.kind_label || photo.kind));
-        cell.appendChild(el("figcaption", "lm-photo-caption",
-          (photo.caption ? photo.caption : "") +
-          (photo.license ? " ｜ 授权：" + photo.license : "") +
-          (photo.credit ? " ｜ 署名：" + photo.credit : "")));
-        if (photo.source_url) {
-          var photoLink = el("a", "key-hint", "图片来源 ↗");
-          photoLink.href = photo.source_url;
-          photoLink.target = "_blank";
-          photoLink.rel = "noopener";
-          cell.appendChild(photoLink);
-        }
-        grid.appendChild(cell);
-      });
-      box.appendChild(grid);
+      box.appendChild(renderPhotoGroup("待审核相册（本次提交）", pendingPhotos, landmarkId, "pending"));
+      box.appendChild(renderPhotoGroup("已发布相册（当前对外展示）", published, landmarkId, "published"));
+      box.appendChild(renderPhotoGroup("未提交的草稿", drafts, landmarkId, "draft"));
     } else {
       box.appendChild(el("p", "key-hint", "该地标暂无任何图片。"));
     }
+  }
+
+  function renderPhotoGroup(title, photos, landmarkId, state) {
+    var section = el("div", "lm-photo-group");
+    if (!photos.length) return section;
+    section.appendChild(el("h4", "lm-photo-group-title", title + "（" + photos.length + " 张，点击查看原图）"));
+    var grid = el("div", "lm-photos");
+    photos.forEach(function (photo) {
+      var cell = el("figure", "lm-photo");
+      if (photo.url) {
+        var img = el("img");
+        img.src = photo.url;
+        img.alt = photo.alt || "";
+        img.loading = "lazy";
+        img.title = "点击查看原图";
+        img.dataset.lightbox = "1";
+        img.dataset.lightboxGroup = "admin-landmark-" + landmarkId + "-" + state;
+        img.dataset.lightboxSrc = photo.url;
+        img.dataset.lightboxCaption = [photo.caption, photo.alt].filter(Boolean).join(" · ");
+        cell.appendChild(img);
+      }
+      cell.appendChild(el("span", "key-badge " + (state === "published" ? "configured" : state === "pending" ? "pending" : "missing"),
+        photo.kind_label || photo.kind));
+      cell.appendChild(el("figcaption", "lm-photo-caption",
+        (photo.caption ? photo.caption : "") +
+        (photo.license ? " ｜ 授权：" + photo.license : "") +
+        (photo.credit ? " ｜ 署名：" + photo.credit : "")));
+      if (photo.source_url) {
+        var photoLink = el("a", "key-hint", "图片来源 ↗");
+        photoLink.href = photo.source_url;
+        photoLink.target = "_blank";
+        photoLink.rel = "noopener";
+        cell.appendChild(photoLink);
+      }
+      grid.appendChild(cell);
+    });
+    section.appendChild(grid);
+    return section;
   }
 
   function reviewLandmark(item, decision, reason, button) {

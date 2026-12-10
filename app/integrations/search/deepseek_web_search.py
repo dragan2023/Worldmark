@@ -22,6 +22,24 @@ from app.integrations.search.base import (
 # 接口硬限制：query 为 1～128 个 Unicode 字符。
 _MAX_QUERY_CHARS = 128
 
+# DeepSeek 搜索/抓取接口的错误码说明（见官方「网页搜索与抓取」文档）。
+_STATUS_MESSAGES = {
+    400: "DeepSeek 检索请求参数不合法。",
+    401: "DeepSeek API Key 缺失或无效，请到「个人密钥」页检查。",
+    402: "DeepSeek 账户余额不足，检索已停止。",
+    403: "DeepSeek 拒绝抓取该网页。",
+    404: "DeepSeek 未能取到该网页正文。",
+    408: "DeepSeek 检索请求超时，请稍后重试。",
+    413: "DeepSeek 检索请求体过大。",
+    429: "DeepSeek 检索请求过于频繁（超出 QPS 限制），请稍后重试。",
+    500: "DeepSeek 检索服务内部错误，请稍后重试。",
+    504: "DeepSeek 检索上游超时，请稍后重试。",
+}
+
+
+def _status_message(status_code: int) -> str:
+    return _STATUS_MESSAGES.get(status_code, f"DeepSeek 检索请求失败（HTTP {status_code}）。")
+
 
 @dataclass(frozen=True)
 class FetchedPage:
@@ -81,8 +99,12 @@ class DeepSeekWebSearchProvider:
             with httpx.Client(timeout=20.0, transport=self._transport, trust_env=False) as client:
                 response = client.post(self._base_url + path, headers=headers, json=dict(payload))
                 response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise SearchProviderError(_status_message(exc.response.status_code)) from exc
         except httpx.HTTPError as exc:
-            raise SearchProviderError("DeepSeek 网页检索请求失败。") from exc
+            raise SearchProviderError(
+                "无法连接 DeepSeek 检索服务，请检查网络或代理设置。"
+            ) from exc
 
         try:
             body = response.json()

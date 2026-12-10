@@ -102,6 +102,11 @@ def test_editor_snapshot_shows_legacy_album_once_then_writes_new_key(db_session,
         {"kind": "published", "file": "game/legacy/old.jpg", "alt": "旧图"},
         {"kind": "upload", "file": upload.file, "alt": "新图"},
     ])
+    # 待审核期间不写 manifest
+    manifest = json.loads((_album_root(project_root) / "manifest.json").read_text(encoding="utf-8"))
+    assert album_key(landmark.id) not in manifest["albums"]
+
+    editor.apply_pending(landmark.id)
 
     manifest = json.loads((_album_root(project_root) / "manifest.json").read_text(encoding="utf-8"))
     assert album_key(landmark.id) in manifest["albums"]
@@ -154,17 +159,14 @@ def test_stale_revision_is_rejected(db_session, project_root):
     editor = LandmarkAlbumEditorService(db_session, project_root, settings=get_settings())
 
     stale = editor.editor_snapshot(landmark.id)["revision"]
-    upload = editor.save_upload(landmark.id, "n.png", REAL_PNG_BYTES, "image/png")
-    editor.submit(landmark.id, [
-        {"kind": "published", "file": "game/x/a.jpg", "alt": "甲"},
-        {"kind": "upload", "file": upload.file, "alt": "新"},
-    ])
+    editor.submit(landmark.id, [{"kind": "published", "file": "game/x/a.jpg", "alt": "甲（改）"}])
+    editor.apply_pending(landmark.id)  # 审批通过后公开相册已变化
 
-    second = editor.save_upload(landmark.id, "m.png", REAL_PNG_BYTES, "image/png")
+    upload = editor.save_upload(landmark.id, "m.png", REAL_PNG_BYTES, "image/png")
     with pytest.raises(AlbumConflictError, match="刷新"):
         editor.submit(
             landmark.id,
-            [{"kind": "upload", "file": second.file, "alt": "旧会话提交"}],
+            [{"kind": "upload", "file": upload.file, "alt": "旧会话提交"}],
             expected_revision=stale,
         )
 
@@ -175,16 +177,17 @@ def test_manifest_write_failure_rolls_back_moved_files(db_session, project_root,
     _write_manifest(project_root, {album_key(landmark.id): [{"file": "game/x/a.jpg", "alt": "甲"}]})
     editor = LandmarkAlbumEditorService(db_session, project_root, settings=get_settings())
     upload = editor.save_upload(landmark.id, "n.png", REAL_PNG_BYTES, "image/png")
+    editor.submit(landmark.id, [
+        {"kind": "published", "file": "game/x/a.jpg", "alt": "甲"},
+        {"kind": "upload", "file": upload.file, "alt": "新"},
+    ])
 
     def explode(*args, **kwargs):
         raise OSError("disk full")
 
     monkeypatch.setattr(editor, "_write_album_entries", explode)
     with pytest.raises(OSError):
-        editor.submit(landmark.id, [
-            {"kind": "published", "file": "game/x/a.jpg", "alt": "甲"},
-            {"kind": "upload", "file": upload.file, "alt": "新"},
-        ])
+        editor.apply_pending(landmark.id)
 
     # 暂存文件回滚到暂存区，原相册条目与图片都还在
     assert any(item.file == upload.file for item in editor.list_staged(landmark.id))
@@ -193,7 +196,8 @@ def test_manifest_write_failure_rolls_back_moved_files(db_session, project_root,
     assert (_album_root(project_root) / "images" / "game/x/a.jpg").is_file()
 
 
-def test_concurrent_submissions_on_same_album_only_one_wins(db_session, database_engine, project_root):
+def test_concurrent_proposals_leave_one_valid_pending_file(db_session, database_engine, project_root):
+    """并发提交提案：不做文件移动，最终只保留一份完整、可解析的提案。"""
     landmark = create_landmark(db_session, published=False)
     _add_image(project_root, "game/x/a.jpg")
     _write_manifest(project_root, {album_key(landmark.id): [{"file": "game/x/a.jpg", "alt": "甲"}]})
@@ -203,23 +207,19 @@ def test_concurrent_submissions_on_same_album_only_one_wins(db_session, database
     factory = sessionmaker(bind=database_engine, autoflush=False, autocommit=False, expire_on_commit=False)
     first = LandmarkAlbumEditorService(factory(), project_root, settings=get_settings())
     second = LandmarkAlbumEditorService(factory(), project_root, settings=get_settings())
-    revision = first.editor_snapshot(landmark.id)["revision"]
     upload_a = first.save_upload(landmark.id, "a.png", REAL_PNG_BYTES, "image/png")
     upload_b = second.save_upload(landmark.id, "b.png", REAL_PNG_BYTES, "image/png")
 
-    results: list[str] = []
+    errors: list[Exception] = []
 
     def worker(service, upload):
         try:
-            service.submit(
-                landmark.id,
-                [{"kind": "published", "file": "game/x/a.jpg", "alt": "甲"},
-                 {"kind": "upload", "file": upload.file, "alt": "并发提交"}],
-                expected_revision=revision,
-            )
-            results.append("ok")
-        except AlbumConflictError:
-            results.append("conflict")
+            service.submit(landmark.id, [
+                {"kind": "published", "file": "game/x/a.jpg", "alt": "甲"},
+                {"kind": "upload", "file": upload.file, "alt": "并发提交"},
+            ])
+        except Exception as exc:  # noqa: BLE001 - 测试记录任何异常
+            errors.append(exc)
 
     threads = [
         threading.Thread(target=worker, args=(first, upload_a)),
@@ -230,7 +230,15 @@ def test_concurrent_submissions_on_same_album_only_one_wins(db_session, database
     for thread in threads:
         thread.join(timeout=30)
 
-    assert sorted(results) == ["conflict", "ok"]
+    assert errors == []
+    proposal = first.pending(landmark.id)
+    assert proposal is not None
+    files = [item["file"] for item in proposal["photos"]]
+    assert len(files) == 2 and files[0] == "game/x/a.jpg"
+    assert proposal["photos"][1]["alt"] == "并发提交"
+    # 公开相册在审批前不变
+    manifest = json.loads((_album_root(project_root) / "manifest.json").read_text(encoding="utf-8"))
+    assert manifest["albums"][album_key(landmark.id)] == [{"file": "game/x/a.jpg", "alt": "甲"}]
 
 
 # ------------------------------------------- B10 暂存与未发布图片的访问边界

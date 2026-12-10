@@ -356,6 +356,66 @@
         "license": "用户自传，自行确认版权",
         "source_url": null
       }
+    ],
+    "landmark:39": [
+      {
+        "alt": "滹沱河实景",
+        "caption": "Hutuo River from Beijing-Guangzhou HSR (20241121081913).jpg",
+        "credit": "N509FZ",
+        "license": "CC BY-SA 4.0",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Hutuo_River_from_Beijing-Guangzhou_HSR_(20241121081913).jpg",
+        "file": "game/landmark-39/ai-f1c38f4ab8.jpg"
+      },
+      {
+        "alt": "滹沱河实景",
+        "caption": "Hutuo River from Beijing-Guangzhou HSR (20241121081924).jpg",
+        "credit": "N509FZ",
+        "license": "CC BY-SA 4.0",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Hutuo_River_from_Beijing-Guangzhou_HSR_(20241121081924).jpg",
+        "file": "game/landmark-39/ai-2dd1b716a6.jpg"
+      },
+      {
+        "alt": "滹沱河实景",
+        "caption": "Hutuohe River 20160821.jpg",
+        "credit": "そらみみ",
+        "license": "CC BY-SA 4.0",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Hutuohe_River_20160821.jpg",
+        "file": "game/landmark-39/ai-c4cb5ddbf0.jpg"
+      },
+      {
+        "alt": "滹沱河实景",
+        "caption": "Hutuo river basin.png",
+        "credit": "Mrwesh2020",
+        "license": "CC0",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Hutuo_river_basin.png",
+        "file": "game/landmark-39/ai-6751345ba0.png"
+      },
+      {
+        "alt": "滹沱河实景",
+        "caption": "Ye River at Weizhou, Jingxing, Shijiazhuang (20241104085141).jpg",
+        "credit": "N509FZ",
+        "license": "CC BY-SA 4.0",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Ye_River_at_Weizhou,_Jingxing,_Shijiazhuang_(20241104085141).jpg",
+        "file": "game/landmark-39/ai-32d19834ca.jpg"
+      },
+      {
+        "alt": "滹沱河实景",
+        "caption": "Ye River at Weizhou, Jingxing, Shijiazhuang (20241104085145).jpg",
+        "credit": "N509FZ",
+        "license": "CC BY-SA 4.0",
+        "source_url": "https://commons.wikimedia.org/wiki/File:Ye_River_at_Weizhou,_Jingxing,_Shijiazhuang_(20241104085145).jpg",
+        "file": "game/landmark-39/ai-368b4d1cd0.jpg"
+      }
+    ],
+    "landmark:40": [
+      {
+        "alt": "封龙书院实景",
+        "caption": null,
+        "credit": null,
+        "license": "用户自传，自行确认版权",
+        "source_url": null,
+        "file": "game/landmark-40/upload-d57605435c.jpg"
+      }
     ]
   }
 }

@@ -175,3 +175,46 @@ def test_planner_rejects_an_overseas_required_landmark(db_session):
 
     with pytest.raises(ItineraryValidationError, match="domestic landmarks"):
         ItineraryPlannerService(db_session).create(member.id, _request(must_visit_landmark_ids=[overseas.id]))
+
+
+def test_fill_with_nearby_dedupes_repeated_landmarks_and_adds_pois(db_session):
+    """只有两个必去地标却排了多天时：同一地标只保留首日，其余空档用周边地点填。"""
+    from app.services.mock_itinerary_generator import PlannedDay, PlannedStop
+    from app.services.nearby_pois import NearbyPoi
+
+    first = create_landmark(db_session, landmark_name="滹沱河")
+    second = create_landmark(db_session, landmark_name="封龙书院")
+    city = first.location.city_name
+    days = (
+        PlannedDay(1, date(2026, 11, 22), "首日", (PlannedStop(first.id, "09:00", 120, "必去"),)),
+        PlannedDay(2, date(2026, 11, 23), "重复滹沱河", (PlannedStop(first.id, "09:00", 120, "重复"),)),
+        PlannedDay(3, date(2026, 11, 24), "空档", ()),
+    )
+    nearby = {
+        city: (
+            NearbyPoi("正定古城", "scenic", city, "https://a.example/1", "古城墙与夜景"),
+            NearbyPoi("隆兴寺", "scenic", city, "https://a.example/2", "宋代寺院"),
+            NearbyPoi("缸炉烧饼", "food", city, "https://a.example/3", "本地传统面食"),
+        )
+    }
+
+    filled, supplemental = ItineraryPlannerService._fill_with_nearby(days, [first, second], nearby)
+
+    assert [len(day.stops) for day in filled] == [1, 0, 0]
+    assert [stop.landmark_id for stop in filled[0].stops] == [first.id]
+    # 首日：1 个地标 → 补 1 个景点 + 午餐（按时间排序）
+    first_items = supplemental[1]
+    assert [item["time_slot"] for item in first_items] == ["12:00", "13:30"]
+    assert [item["type"] for item in first_items] == ["特色餐饮", "周边景点"]
+    assert first_items[1]["source_url"] == "https://a.example/1"
+    # 次日去重后变空档 → 用池里剩下的景点补上
+    assert [item["name"] for item in supplemental[2]] == ["隆兴寺"]
+    assert supplemental[2][0]["time_slot"] == "09:00"
+    # 首日 09:00 的滹沱河占住上午，补充景点自动排到 13:30
+    assert first_items[1]["time_slot"] == "13:30"
+    assert "不再重复安排已游览过的 IP 地标" in filled[1].summary
+    # 没有删除重复项的日期保留模型原摘要，只追加一句周边补充
+    assert filled[0].summary.startswith("首日。周边补充：")
+    assert "正定古城" in filled[0].summary
+    # 池子用完的日期不会硬凑内容
+    assert 3 not in supplemental

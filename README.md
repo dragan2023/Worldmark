@@ -23,10 +23,10 @@ IP 地标旅游应用把这份好奇心变成可检索、可规划的工具，�
 - 🗂️ **三类 IP 地标目录**：文学 `/literature`、游戏 `/games`、影视剧 `/screen`，统一检索与详情页
 - 🧾 **候选发现与人工审核**：搜索候选不自动发布，经审核后才会公开，保证数据可靠
 - 🗺️ **轻量级地图与线路**：静态点位展示与已发布路线，基于 OpenStreetMap 瓦片
-- 🧳 **个性化行程规划**：一级用户可用“基础规划”（无需任何外部密钥）生成行程，可选外部酒旅增强；支持编辑名称/时间/备注与 HTML / DOCX / XLSX 导出
+- 🧳 **个性化行程规划**：一级用户可用“基础规划”（不依赖美团也能用）生成完整行程——**去程/跨城/返程大交通**（附检索来源，班次票价待确认）、**住宿区域建议**、**每日午餐与晚餐**（真实餐饮点位）、**周边景点补充**（每个地点可回溯到 DeepSeek 网页检索结果）、**市内小交通**（距上一站的距离与耗时估算）；跨天重复的 IP 地标会自动去重，避免「只围着两个地标反复跑」；可选外部酒旅增强（美团）；支持编辑名称/时间/备注与 HTML / DOCX / XLSX 导出
 - 🔍 **统一目录 API**：按作品、国家/地区、省市筛选；目录在线导出于 2026-10 下线（仅保留行程导出）
 - 🤖 **一键入库 AI Agent**：输入「作品名 + 地标名」，AI 自动解析意图、联网核实、生成三段式简介并补全坐标，一键生成候选条目（`/intake`）
-- 🖼️ **地标相册管理**：多图上传组件支持点击放大、右上角 × 移除与信息编辑；内置 AI 找图（LLM 生成检索词 + Wikimedia Commons 免费授权图库检索下载）产出的候选图片落在同一组件中，Commons 图自动带许可与作者署名，人工确认后提交才会对外展示
+- 🖼️ **地标相册管理（与共创同页、受审核约束）**：相册与文字描述在 `/intake`「参与共创」页一次完成，支持点击小图查看原图、右上角 × 移除与说明/署名/版权编辑；内置 AI 找图（LLM 生成检索词 + Wikimedia Commons 免费授权图库检索下载）。提交后进入**待审核提案**，管理员审核通过才落库公开，杜绝「上传即上线」；公开详情页与后台审核详情都支持点击查看原图
 - 🔑 **API 配置页**：内置美团酒旅、高德、LLM（OpenAI 兼容）等客户端的状态总览，支持在页面填 Key 快捷写入本机 `.env`，并提供各平台申请入口（`/settings/api`）
 - 🤝 **共创闭环**：登录会员在 `/intake`（导航「参与共创」）用一句自然语言提交候选地标，在 `/contributions`「我的贡献」查看审核状态与反馈；发布后展示提交者署名并自动升级账号
 
@@ -111,14 +111,15 @@ GET /api/v1/landmarks?ip_type=game&work=黑神话悟空&country=CN&province=山�
 
 对应的 API 为 `POST /api/v1/agent/landmarks/intake`，请求体 `{"input": "作品名 地标名"}`，需登录会员身份。
 
-### 地标相册：上传、AI 找图与提交
+### 地标相册：上传、AI 找图与提交审核
 
-地标详情页的「地标相册」区块提供「管理相册」入口（也可直接访问 `/landmarks/{id}/album/edit`，候选地标同样可用）：
+相册与文字描述在同一个页面完成：`/intake`「参与共创」页（AI 生成候选条目后自动进入第二阶段），编辑既有条目可访问 `/intake?landmark_id={id}`；旧链接 `/landmarks/{id}/album/edit` 会先校验权限再跳转到该页。
 
-1. **上传图片**：多选上传 JPG / PNG / WebP / AVIF（单张 ≤ 8MB，单次 ≤ 12 张），图片先进入本机暂存区 `uploads/landmark_albums/`；
+1. **上传图片**：多选上传 JPG / PNG / WebP / AVIF（单张 ≤ 8MB，单次 ≤ 12 张），图片先进入本机暂存区 `uploads/landmark_albums/{landmark_id}/`；
 2. **AI 找图**：LLM 生成 Commons 友好的短检索词（中文原名 + 地名罗马化 + 区县消歧）→ Wikimedia Commons 图片检索 → LLM 按标题与来源剔除同名异地干扰 → 自动下载至多 6 张候选图。Commons 图自带自由授权（如 CC BY-SA）与作者署名，下载即自动填好许可与来源链接；与上传图片落在同一组件中，不满意的直接点 × 移除；
 3. **编辑与确认**：点击小图放大预览，并编辑图片说明（必填）、图注、署名、版权与来源链接；点图片右上角 × 移除（已发布图片标记移除，提交后移入 `_trash` 回收站）；
-4. **提交相册**：确认后一键落库——暂存文件移入正式相册目录并原子化更新 `manifest.json`，立即在详情页展示。
+4. **提交审核**：点击「提交审核」后，文字与相册一起送审。相册提交只写入**待审核提案** `_pending.json`（记录本次完整工作集），**不移动文件、不更新 `manifest.json`**，因此在管理员通过前不会对外展示；
+5. **管理员审批**：`/admin` 地标审核详情会分列「待审核相册（本次提交）」与「已发布相册（当前对外展示）」，图片点击即可查看原图；点「通过」时提案才真正落库——暂存文件移入正式相册目录并原子化更新 `manifest.json`，被移除的旧图移入 `_trash/`；点「驳回」只撤销提案，暂存图片保留，贡献者可修改后重新提交。
 
 > AI 找图的图片来源为 Wikimedia Commons（免 Key、自由授权），`DEEPSEEK_API_KEY` 用于检索词生成与候选去歧义排序（未配置时直接用地标名检索）；「参与共创」的联网核实同样使用 `DEEPSEEK_API_KEY`（`/v1/tools/search`），网页正文通过 `/v1/tools/fetch` 抓取。上传图片默认带「自行确认版权」标记，展示即代表维护者确认可用。
 
@@ -149,15 +150,29 @@ GET /api/v1/landmarks?ip_type=game&work=黑神话悟空&country=CN&province=山�
 
 | 配置项 | 作用 | 是否需要 | 申请 / 文档链接 |
 | --- | --- | --- | --- |
-| `DEEPSEEK_API_KEY` | **LLM API Key**（OpenAI 兼容接口）：启用 AI 行程生成，自动安排地标顺序与日程；不限定 DeepSeek，任何 OpenAI 兼容服务商均可；未配置时回退到确定性本地生成器。同一 Key 还用于联网检索（`/v1/tools/search`）与网页抓取（`/v1/tools/fetch`） | 建议配置 | [DeepSeek 开放平台 · API Keys](https://platform.deepseek.com/api_keys)（示例；其他厂商以各自开放平台为准） |
+| `DEEPSEEK_API_KEY` | **DeepSeek API Key**（OpenAI 兼容接口）：AI 行程生成、一键入库与 AI 找图的模型调用；同一 Key 直接用于 DeepSeek 自带的网页搜索与抓取（`/v1/tools/search`、`/v1/tools/fetch`），项目不接入博查、百度搜索等第三方搜索 API | 建议配置 | [DeepSeek 开放平台 · API Keys](https://platform.deepseek.com/api_keys) · [搜索与抓取文档](https://api-docs.deepseek.com/zh-cn/guides/search) |
 | `MEITUAN_HT_TOKEN` | 美团酒旅官方 Skill Token：生成行程草案，提供住宿 / 交通 / 门票价格参考 | 可选 | [美团开发者中心 · 获取 Token](https://developer.meituan.com/zh/v2/dev/token) |
 | `AMAP_WEB_SERVICE_API_KEY` | 同地图功能，用于行程动线优化 | 建议配置 | [高德开放平台](https://console.amap.com/dev/key/app) |
 
-> **LLM 说明**：系统通过 OpenAI 兼容的 `/chat/completions` 接口调用大模型，只需一个支持 OpenAI 格式的 LLM API Key。默认使用 DeepSeek；若使用其他服务商，把对应 Key 填入 `DEEPSEEK_API_KEY`，并在 `DEEPSEEK_BASE_URL` 填其接口地址、`DEEPSEEK_MODEL` 填其模型名即可。
+> **LLM 与搜索说明**：系统通过 OpenAI 兼容的 `/chat/completions` 接口调用大模型。联网检索不依赖任何第三方搜索服务，统一走 DeepSeek 自带的 `POST /v1/tools/search`（`query` 1～128 字符、`count` 1～50、`need_content` 控制是否返回正文），网页正文按需用 `POST /v1/tools/fetch` 抓成 Markdown；两者与聊天接口共用同一个 `DEEPSEEK_API_KEY`。若改用其他 OpenAI 兼容服务商，聊天仍可用，但联网检索会因缺少 DeepSeek Key 而跳过并提示。
 
-> **美团酒旅 Token 说明**：把 Token 填到项目根目录 `.env` 的 `MEITUAN_HT_TOKEN=`（旧的 `MEITUAN_TRAVEL_TOKEN` 别名仍兼容）。Token 在[美团开发者中心](https://developer.meituan.com/zh/v2/dev/token)完成个人实名认证后获取。应用用固定版本 `npx @meituan-travel/ht-ai@0.0.6 query` 运行美团酒旅官方 Skill（不使用 `@latest`，升级需人工验证后修改常量或设置 `MEITUAN_SKILL_PACKAGE`）；未配置 Token 或本机没有 Node.js/npx 时，行程中的酒店 / 交通 / 门票价格参考会自动跳过，其他功能不受影响。
+> **美团酒旅 Token 说明**：把 Token 填到项目根目录 `.env` 的 `MEITUAN_HT_TOKEN=`（旧的 `MEITUAN_TRAVEL_TOKEN` 别名仍兼容）。Token 在[美团开发者中心](https://developer.meituan.com/zh/v2/dev/token)完成个人实名认证后获取。应用用固定版本 `npx @meituan-travel/ht-ai@0.0.6 query` 运行官方 Skill（不使用 `@latest`，升级需人工验证后修改常量或设置 `MEITUAN_SKILL_PACKAGE`），并把 `mcp-open-cater.meituan.com` 加入子进程 `NO_PROXY`（实测本机 HTTP(S) 代理会让该接口直接回 400 Bad Request，npm 拉包仍可用代理）；若 `npx` 因 npm 缓存不可写或无法访问 npm 源而失败，会自动改用本机已安装的同版本 Skill（`node .../ht-ai/dist/index.js`）继续执行。**装过一次之后就不需要 npm 了**：应用优先运行项目内 `.vendor/node_modules/@meituan-travel/ht-ai`（`scripts/install_meituan_skill.py` 用项目内独立缓存安装，绕开常见的 `EPERM` 全局 npm 缓存问题），其次才是 npm 缓存/全局安装，最后才调用 npx。两条路径都不可用时才返回一句可读提示（原始 npm 日志只写服务端日志），基础规划不受影响，页面同时提供「取消外部增强，改用基础规划生成」一键降级。
+> 耗时控制：主方案若已经是逐日结构就不再重复请求；用户选择「不安排住宿」时完全跳过酒店查询。
+> **价格/大交通/住宿改为后台补全**：`/api/v1/itineraries/finalize` 先返回行程主体（实测约 27 秒），细节在后台线程补齐（并发执行、单项 25 秒超时即放弃并用高德/网页检索兜底），页面顶部的状态条会轮询 `/api/v1/itineraries/{id}/detail-status`，完成后自动刷新（实测约 40–60 秒）。
 
 > 提示：`MAP_TILE_URL` 未配置时地图页会提示「地图瓦片服务未配置」。默认 OpenStreetMap 瓦片仅限用户主动浏览，禁止预抓取或离线下载；生产上线前请根据访问量改用符合业务规模与许可条件的地图服务，并保留可见署名。
+
+### 外部增强（美团酒旅）自检与安装
+
+```bat
+REM 1) 一键自检：Node/npx、npm 缓存可写性、已安装 Skill、Token、代理、上游接口、CLI 实跑
+.venv\Scripts\python.exe scripts\meituan_doctor.py
+
+REM 2) 若提示 npm 缓存不可写（EPERM）：把 Skill 装到项目内，之后完全不走 npm
+.venv\Scripts\python.exe scripts\install_meituan_skill.py
+```
+
+> 安装位置是 `.vendor/`（已在 `.gitignore` 中），升级版本时改 `MEITUAN_SKILL_PACKAGE` 后重跑安装脚本即可；也可以把已有目录通过 `MEITUAN_SKILL_DIR` 指给应用。
 
 ### 配置步骤
 
@@ -190,9 +205,10 @@ GET /api/v1/landmarks?ip_type=game&work=黑神话悟空&country=CN&province=山�
 1. **注册 / 登录**（[注册页面](/register)）：注册即为二级用户，已具备提交候选地标的权限。
 2. **打开 [`/intake`「参与共创」页](/intake)**：用一句自然语言描述「作品 + 地标」，例如「情书 小樽运河」。
 3. **AI 自动补全**：解析作品与地标 → 联网核实现实资料 → 生成三段式原创简介与结构化字段 → 地理编码补全坐标，最终以**候选（candidate）状态**入库，不会直接公开。
-4. **人工审核后发布**：管理员在 `/admin` 复核并发布为 `verified` 后，条目才出现在目录、导出与地图中，详情页展示提交者署名。
-5. **贡献者自动升级**：你提交的条目被发布后，账号自动升为一级用户（解锁个性化行程），只升不降、幂等。
-6. **查看审核反馈**：在 [`/contributions`「我的贡献」页](/contributions) 可以看到自己每条候选的当前状态（待审核 / 已核验待发布 / 已发布 / 已拒绝）、审核意见与更新时间；修改内容或相册后会**暂时下架并重新审核**，保存不代表立即公开。
+4. **同页完成文字与相册**：同一页面可修改名称/简介/交通/类型，并上传或让 AI 检索相册图片（点小图看原图、补说明与署名），点「提交审核」一次性送审。
+5. **人工审核后发布**：管理员在 `/admin` 复核文字与相册（可点开原图）并发布为 `verified` 后，条目与相册才出现在目录、导出与地图中，详情页展示提交者署名。
+6. **贡献者自动升级**：你提交的条目被发布后，账号自动升为一级用户（解锁个性化行程），只升不降、幂等。
+7. **查看审核反馈**：在 [`/contributions`「我的贡献」页](/contributions) 可以看到自己每条候选的当前状态（待审核 / 已核验待发布 / 已发布 / 已拒绝）、审核意见与更新时间；修改内容或相册后会**暂时下架并重新审核**，保存不代表立即公开。
 
 > 候选条目不会出现在公开目录、导出或地图中；相同「作品 + 地标名 + 地址」的组合会被去重拦截；条目必须提供可访问来源与三段式原创简介。
 
@@ -226,7 +242,7 @@ GET /api/v1/landmarks?ip_type=game&work=黑神话悟空&country=CN&province=山�
 
 ### ✏️ 地标内容与相册的修改规则
 
-- **贡献者**可以修改自己提交的地标内容（名称/简介/交通）并管理其相册；**每一次修改都会使地标回到「待审核」并暂时下架**，需管理员重新审核通过后再次上架。
+- **贡献者**可以修改自己提交的地标内容（名称/简介/交通）与相册；**每一次修改都会使地标回到「待审核」并暂时下架**，相册改动同样进入待审核提案，需管理员重新审核通过后才会连同图片一起公开。
 - **管理员**可以修改任意地标内容与相册，**即时生效**，不进入审核流程。
 - 其他用户无权修改非本人提交的地标（403）。
 

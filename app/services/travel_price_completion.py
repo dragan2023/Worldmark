@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
+import logging
 import re
 
 from app.integrations.amap_web_service import AmapServiceError, AmapWebService
 from app.integrations.meituan_travel_mcp import MeituanMcpError, MeituanMcpUnavailable, MeituanTravelMcp
 from app.integrations.search.base import SearchConfigurationError, SearchProviderError
 from app.integrations.search.deepseek_web_search import DeepSeekWebSearchProvider
+from app.services.intercity_transport import city_key
 from app.services.meituan_itinerary_parser import StructuredTravelPlan, TravelPlanItem
 
 
@@ -18,6 +21,26 @@ _MONEY = re.compile(r"(?:¥|￥|人民币|RMB)\s*(\d+(?:\.\d+)?)|(?<!\d)(\d+(?:\
 _LINK = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
 _HOTEL = re.compile(r'<ka type=hotel[^>]*>\s*\{[^}]*"name"\s*:\s*"([^"]+)"')
 _HOTEL_KEYWORD = re.compile(r"(?:酒店|民宿|客栈|宾馆|饭店|公寓)")
+
+logger = logging.getLogger("app.services.price_completion")
+
+# 价格补全全是网络等待：同一批查询并发跑，整体耗时由最慢的一条决定
+_MAX_WORKERS = 6
+
+# 价格只作参考：宁可留空，也不为一次次要查询等满两分钟；
+# 实测 25 秒能覆盖多数批量价查询，超时就交给高德/网页检索兜底。
+_PRICE_QUERY_TIMEOUT = 25
+# 单次批量价查询涉及的项目数上限（项目太多上游会超时）
+_PRICE_BATCH_SIZE = 3
+
+
+def _parallel_map(func, items):
+    """按顺序返回结果；只有一条时直接执行，避免线程开销。"""
+    values = list(items)
+    if len(values) <= 1:
+        return [func(value) for value in values]
+    with ThreadPoolExecutor(max_workers=min(_MAX_WORKERS, len(values))) as pool:
+        return list(pool.map(func, values))
 
 
 class TravelPriceCompletionService:
@@ -36,18 +59,17 @@ class TravelPriceCompletionService:
         missing = [item for item in plan.items if item.amount is None and item.category in {"scenic", "food"}]
         if not missing:
             return self.review_prices(plan)
+        grouped = self._group_by_city(missing)
+        # 多城市时并发查询批量价：每个城市一次美团调用
+        batch_results = _parallel_map(
+            lambda pair: self._meituan_batch_prices(pair[0], pair[1]), grouped.items()
+        )
         meituan_prices: dict[tuple[str, str], int] = {}
-        for city, items in self._group_by_city(missing).items():
-            meituan_prices.update(self._meituan_batch_prices(city, items))
+        for prices in batch_results:
+            meituan_prices.update(prices)
 
-        completed: list[TravelPlanItem] = []
-        sources: dict[str, str] = {}
-        for item in plan.items:
-            key = (item.city, item.name)
-            if item.amount is not None or item.category not in {"scenic", "food"}:
-                completed.append(item)
-                continue
-            price = meituan_prices.get(key)
+        def resolve(item: TravelPlanItem) -> tuple[int | None, str | None]:
+            price = meituan_prices.get((item.city, item.name))
             source = self.meituan_source if price is not None else None
             if price is None:
                 price = self._amap_price(item)
@@ -55,6 +77,21 @@ class TravelPriceCompletionService:
             if price is None:
                 price = self._search_price(item)
                 source = self.search_source if price is not None else None
+            return price, source
+
+        targets = [
+            (index, item) for index, item in enumerate(plan.items)
+            if item.amount is None and item.category in {"scenic", "food"}
+        ]
+        resolved = dict(zip((index for index, _ in targets), _parallel_map(resolve, [item for _, item in targets])))
+
+        completed: list[TravelPlanItem] = []
+        sources: dict[str, str] = {}
+        for index, item in enumerate(plan.items):
+            if item.amount is not None or item.category not in {"scenic", "food"}:
+                completed.append(item)
+                continue
+            price, source = resolved.get(index, (None, None))
             if price is not None:
                 completed.append(replace(item, amount=price))
                 sources[self.source_key(item)] = source or "第三方参考"
@@ -82,8 +119,9 @@ class TravelPriceCompletionService:
 
         verified: dict[tuple[str, str], int] = {}
         if self._search is not None:
-            for item in suspicious:
-                if price := self._search_item_review(item):
+            reviews = _parallel_map(self._search_item_review, suspicious)
+            for item, price in zip(suspicious, reviews):
+                if price:
                     verified[(item.city, item.name)] = price
 
         sources = dict(plan.budget.get("price_sources") or {})
@@ -123,12 +161,15 @@ class TravelPriceCompletionService:
             return plan
         legs = self._transport_legs(request, destination_city, city_plan)
         existing = [item for item in plan.items if item.category == "transport"]
-        additions: list[TravelPlanItem] = []
-        for day_number, travel_date, departure, arrival, label in legs:
-            if not departure or not arrival or departure == arrival:
-                continue
-            if self._has_transport_leg(existing, label, departure, arrival):
-                continue
+        pending = [
+            (day_number, travel_date, departure, arrival, label)
+            for day_number, travel_date, departure, arrival, label in legs
+            if departure and arrival and city_key(departure) != city_key(arrival)
+            and not self._has_transport_leg(existing, label, departure, arrival)
+        ]
+
+        def fetch_leg(leg):
+            day_number, travel_date, departure, arrival, label = leg
             query = (
                 f"查询 {travel_date.isoformat()} {departure} 到 {arrival} 的火车或飞机。"
                 "请直接返回一条优先推荐的可行方案，格式固定为："
@@ -136,13 +177,17 @@ class TravelPriceCompletionService:
                 "班次与票价必须来自查询结果；没有可靠价格时写“票价待确认”，不要省略班次。"
             )
             try:
-                content = self._adapter.query(departure, query, origin_query=query).content
+                content = self._adapter.query(
+                    departure, query, origin_query=query, timeout_seconds=_PRICE_QUERY_TIMEOUT
+                ).content
             except (MeituanMcpUnavailable, MeituanMcpError):
                 content = ""
-            if item := self._transport_item(content, day_number, arrival, label, departure, arrival):
-                additions.append(item)
-            else:
-                additions.append(TravelPlanItem(day_number, destination_city, "待确认", f"{label}：{departure} → {arrival}", "火车/飞机", "班次与票价待确认", None, "transport"))
+            item = self._transport_item(content, day_number, arrival, label, departure, arrival)
+            if item:
+                return item
+            return TravelPlanItem(day_number, destination_city, "待确认", f"{label}：{departure} → {arrival}", "火车/飞机", "班次与票价待确认", None, "transport")
+
+        additions = _parallel_map(fetch_leg, pending)
         items = list(plan.items) + additions
         budget = self._budget(items)
         budget.update({key: value for key, value in plan.budget.items() if key not in {"estimated_amount", "breakdown", "unpriced_item_count"}})
@@ -158,6 +203,14 @@ class TravelPriceCompletionService:
     ) -> StructuredTravelPlan:
         """Query lodging per city segment instead of copying one hotel across a trip."""
         expected_nights = max(0, (request.end_date - request.start_date).days)
+        # 用户明确不安排住宿：既不必再问酒店，也要把主方案里夹带的入住项去掉
+        if getattr(request, "lodging_mode", None) == "none":
+            kept = [item for item in plan.items if item.category != "lodging"]
+            if len(kept) == len(plan.items):
+                return plan
+            budget = self._budget(kept)
+            budget.update({key: value for key, value in plan.budget.items() if key not in {"estimated_amount", "breakdown", "unpriced_item_count"}})
+            return StructuredTravelPlan(tuple(self._sort_items(kept)), budget, plan.warning)
         if expected_nights == 0 or self._adapter is None:
             return plan
         segments = self._lodging_segments(request, destination_city, city_plan)
@@ -168,19 +221,26 @@ class TravelPriceCompletionService:
         items = [item for item in plan.items if item.category != "lodging"] if is_multi_city else list(plan.items)
         additions: list[TravelPlanItem] = []
         existing_lodging_days = {item.day_number for item in items if item.category == "lodging"}
-        for segment in segments:
-            city, check_in, nights, first_day = segment["city"], segment["check_in"], segment["nights"], segment["first_day"]
-            if nights <= 0:
-                continue
+        staying = [segment for segment in segments if segment["nights"] > 0]
+
+        def fetch_lodging(segment):
+            city, check_in, nights = segment["city"], segment["check_in"], segment["nights"]
             query = (
                 f"请查询{city}在{check_in.isoformat()}入住、{(check_in + timedelta(days=nights)).isoformat()}离店、"
                 f"{request.traveler_count}人入住的酒店或民宿。推荐一间靠近当天主要景点的可入住选项，"
                 "给出名称、区域、每晚价格；如果没有可靠价格，明确写待确认。"
             )
             try:
-                content = self._adapter.query(city, query, origin_query=query).content
+                return self._adapter.query(
+                    city, query, origin_query=query, timeout_seconds=_PRICE_QUERY_TIMEOUT
+                ).content
             except (MeituanMcpUnavailable, MeituanMcpError):
-                content = ""
+                return ""
+
+        # 多城市时各段住宿查询并发；单城市只查一次
+        contents = _parallel_map(fetch_lodging, staying)
+        for segment, content in zip(staying, contents):
+            city, nights, first_day = segment["city"], segment["nights"], segment["first_day"]
             name, amount = self._lodging_option(content, city)
             for offset in range(nights):
                 day_number = first_day + offset
@@ -213,16 +273,27 @@ class TravelPriceCompletionService:
     def _meituan_batch_prices(self, city: str, items: list[TravelPlanItem]) -> dict[tuple[str, str], int]:
         if self._adapter is None:
             return {}
+        # 一次问太多项目上游会超时；拆成小批并发问，任何一批失败只丢那一批
+        chunks = [items[index : index + _PRICE_BATCH_SIZE] for index in range(0, len(items), _PRICE_BATCH_SIZE)]
+        results = _parallel_map(lambda chunk: self._meituan_price_chunk(city, chunk), chunks)
+        prices: dict[tuple[str, str], int] = {}
+        for chunk_prices in results:
+            prices.update(chunk_prices)
+        return prices
+
+    def _meituan_price_chunk(self, city: str, items: list[TravelPlanItem]) -> dict[tuple[str, str], int]:
         scenic = [item.name for item in items if item.category == "scenic"]
         food = [item.name for item in items if item.category == "food"]
         query = (
             f"请查询 {city} 以下项目的当前参考价格：景点成人门票：{'、'.join(scenic) or '无'}；"
             f"餐饮人均消费：{'、'.join(food) or '无'}。"
             "必须逐项给出，使用 Markdown 表格，列为：项目｜类别｜价格(元)。"
-            "没有价格必须明确写待确认；不要给总价、不要省略任何项目。"
+            "没有价格必须明确写待确认；不要给总价。"
         )
         try:
-            content = self._adapter.query(city, query, origin_query=query).content
+            content = self._adapter.query(
+                city, query, origin_query=query, timeout_seconds=_PRICE_QUERY_TIMEOUT
+            ).content
         except (MeituanMcpUnavailable, MeituanMcpError):
             return {}
         return {(city, item.name): price for item in items if (price := self._price_near_name(content, item.name)) is not None}

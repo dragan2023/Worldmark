@@ -97,11 +97,12 @@ def test_meituan_plan_is_normalized_and_budgeted_in_xlsx_export(client, db_sessi
     assert response.status_code == 200
     itinerary = response.json()
     assert itinerary["generator_version"] == "meituan-skill-v1"
-    assert itinerary["budget_summary"]["estimated_amount"] == 310
-    assert itinerary["budget_summary"]["breakdown"] == {"transport": 50, "lodging": 220, "scenic": 0, "food": 40, "other": 0}
+    # lodging_mode=none：主方案里夹带的「入住酒店」会被剔除，预算也不再计入住宿
+    assert itinerary["budget_summary"]["estimated_amount"] == 90
+    assert itinerary["budget_summary"]["breakdown"] == {"transport": 50, "lodging": 0, "scenic": 0, "food": 40, "other": 0}
     day = itinerary["days"][0]
-    assert "当日已整理 3 项安排" in day["summary"]
-    assert [item["name"] for item in day["travel_context"]["meituan_items"]] == ["郑州→开封", "午餐：灌汤包", "入住酒店"]
+    assert "当日已整理 2 项安排" in day["summary"]
+    assert [item["name"] for item in day["travel_context"]["meituan_items"]] == ["郑州→开封", "午餐：灌汤包"]
     assert day["travel_context"]["meituan_items"][0]["time_slot"] == "08:00"
     assert day["travel_context"]["meituan_items"][0]["end_time"] == "09:00"
 
@@ -109,7 +110,7 @@ def test_meituan_plan_is_normalized_and_budgeted_in_xlsx_export(client, db_sessi
     workbook = load_workbook(io.BytesIO(export.content), read_only=True, data_only=False)
     rows = list(workbook["行程计划"].iter_rows(values_only=True))
     assert any(row[3] == "郑州→开封" and row[6] == 50 for row in rows)
-    assert any(row[3] == "入住酒店" and row[6] == 220 for row in rows)
+    assert not any(row[3] == "入住酒店" for row in rows)
     assert rows[-1][3] == "总预算"
     assert rows[0][0] == "价格仅作参考，请以实际情况为准。"
     assert rows[-1][6] == f"=SUM(G3:G{len(rows) - 1})"
@@ -151,3 +152,116 @@ def test_itinerary_is_private_to_its_owner_and_can_be_deleted(client, db_session
     assert client.get(f"/api/v1/itineraries/{itinerary_id}", headers=_headers(other)).status_code == 404
     assert client.delete(f"/api/v1/itineraries/{itinerary_id}", headers=_headers(owner)).status_code == 204
     assert client.get(f"/api/v1/itineraries/{itinerary_id}", headers=_headers(owner)).status_code == 404
+
+
+def test_finalize_defers_price_completion_to_background(client, db_session, monkeypatch):
+    """先返回行程主体，价格/大交通/住宿交给后台补全，页面轮询状态。"""
+    landmark = create_landmark(db_session, landmark_name="开封府", city_name="开封市")
+    premium = create_member(db_session, MembershipTier.PREMIUM, role="level1")
+    plan = """
+| 日期 | 城市 | 时间 | 游玩地点/项目 | 交通 | 重点内容 | 费用估算(元) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-09-01 | 开封市 | 09:00 | 开封府 | 打车 | 游览 | 65元 |
+"""
+
+    from app.services.travel_enrichment import MeituanTravelPlan
+
+    monkeypatch.setattr(
+        "app.services.itinerary_planner.TravelEnrichmentService.plan",
+        lambda *_: MeituanTravelPlan("available", plan, "后台来源", None),
+    )
+    scheduled: list[tuple[int, int]] = []
+    monkeypatch.setattr(
+        "app.api.itineraries.refresh_details", lambda user_id, itinerary_id: scheduled.append((user_id, itinerary_id))
+    )
+
+    response = client.post(
+        "/api/v1/itineraries/finalize",
+        json=_payload(end_date="2026-09-01", must_visit_landmark_ids=[landmark.id], lodging_mode="none"),
+        headers=_headers(premium),
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["budget_summary"]["detail_status"] == "pending"
+    assert scheduled == [(premium.id, body["id"])]
+
+    status = client.get(f"/api/v1/itineraries/{body['id']}/detail-status", headers=_headers(premium))
+    assert status.status_code == 200
+    assert status.json()["detail_status"] == "pending"
+
+
+def test_complete_details_marks_itinerary_done(client, db_session, monkeypatch):
+    landmark = create_landmark(db_session, landmark_name="开封府", city_name="开封市")
+    premium = create_member(db_session, MembershipTier.PREMIUM, role="level1")
+    plan = """
+| 日期 | 城市 | 时间 | 游玩地点/项目 | 交通 | 重点内容 | 费用估算(元) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-09-01 | 开封市 | 09:00 | 开封府 | 打车 | 游览 | 65元 |
+"""
+
+    from app.services import itinerary_planner as planner_module
+    from app.services.travel_enrichment import MeituanTravelPlan
+
+    monkeypatch.setattr(
+        "app.services.itinerary_planner.TravelEnrichmentService.plan",
+        lambda *_: MeituanTravelPlan("available", plan, "后台来源", None),
+    )
+    response = client.post(
+        "/api/v1/itineraries/finalize",
+        json=_payload(end_date="2026-09-01", must_visit_landmark_ids=[landmark.id], lodging_mode="none"),
+        headers=_headers(premium),
+    )
+    itinerary_id = response.json()["id"]
+
+    monkeypatch.setattr(
+        planner_module.ItineraryPlannerService,
+        "reprocess_meituan_plan",
+        lambda self, user_id, target_id: self.get_owned(user_id, target_id),
+    )
+    service = planner_module.ItineraryPlannerService(db_session)
+    itinerary = service.complete_details(premium.id, itinerary_id)
+
+    assert itinerary.budget_summary["detail_status"] == "done"
+    status = client.get(f"/api/v1/itineraries/{itinerary_id}/detail-status", headers=_headers(premium))
+    assert status.json()["detail_status"] == "done"
+
+
+def test_reprocess_keeps_lodging_mode_none(client, db_session, monkeypatch):
+    """补全重算时必须沿用用户选择的「不安排住宿」，否则酒店会重新冒出来。"""
+    landmark = create_landmark(db_session, landmark_name="开封府", city_name="开封市")
+    premium = create_member(db_session, MembershipTier.PREMIUM, role="level1")
+    plan = """
+| 日期 | 城市 | 时间 | 游玩地点/项目 | 交通 | 重点内容 | 费用估算(元) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2026-09-01 | 开封市 | 09:00 | 开封府 | 打车 | 游览 | 65元 |
+"""
+    from app.services.travel_enrichment import MeituanTravelPlan
+
+    monkeypatch.setattr(
+        "app.services.itinerary_planner.TravelEnrichmentService.plan",
+        lambda *_: MeituanTravelPlan("available", plan, "后台来源", None),
+    )
+    created = client.post(
+        "/api/v1/itineraries/finalize",
+        json=_payload(end_date="2026-09-01", must_visit_landmark_ids=[landmark.id], lodging_mode="none"),
+        headers=_headers(premium),
+    )
+    itinerary_id = created.json()["id"]
+
+    from app.services import itinerary_planner as planner_module
+    from app.services.travel_price_completion import TravelPriceCompletionService
+
+    captured: list[str | None] = []
+
+    def fake_lodging(self, plan_, request, destination, *, city_plan=None):
+        captured.append(getattr(request, "lodging_mode", "MISSING"))
+        return plan_
+
+    monkeypatch.setattr(TravelPriceCompletionService, "complete_lodging", fake_lodging)
+    monkeypatch.setattr(TravelPriceCompletionService, "complete_transport", lambda self, plan_, *a, **k: plan_)
+    monkeypatch.setattr(TravelPriceCompletionService, "complete", lambda self, plan_, *a, **k: plan_)
+
+    planner_module.ItineraryPlannerService(db_session).reprocess_meituan_plan(premium.id, itinerary_id)
+
+    assert captured == ["none"]

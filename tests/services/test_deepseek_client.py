@@ -118,3 +118,29 @@ def test_generate_json_uses_the_complete_structured_generation_payload():
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"a": 1}'}}]})
 
     _client(handler).generate_json([{"role": "user", "content": "给我 json"}])
+
+
+def test_non_retryable_status_fails_fast_with_readable_message():
+    """Key 无效/余额不足不做三次无效重试，并给出可读原因。"""
+    calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        return httpx.Response(402, json={"error": {"message": "Insufficient Balance"}})
+
+    with pytest.raises(DeepSeekClientError, match="余额不足"):
+        _client(handler).generate_json([{"role": "user", "content": "给我 json"}])
+    assert calls["count"] == 1
+
+
+def test_retryable_status_is_retried():
+    calls = {"count": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        if calls["count"] == 1:
+            return httpx.Response(429, json={"error": {"message": "rate limited"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": '{"answer": 42}'}}]})
+
+    assert _client(handler).generate_json([{"role": "user", "content": "给我 json"}]) == {"answer": 42}
+    assert calls["count"] == 2

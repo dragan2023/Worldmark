@@ -90,8 +90,11 @@ def test_album_endpoints_require_contributor_or_admin(client, app, db_session, o
         def editor_snapshot(self, landmark_id):
             return {"published": [], "staged": [], "landmark": {}}
 
-        def submit(self, landmark_id, photos, expected_revision=None):
-            return {"added_count": 1, "removed_count": 0, "published_count": 1}
+        def submit(self, landmark_id, photos, expected_revision=None, submitted_by=None):
+            return {"added_count": 1, "removed_count": 0, "published_count": 1, "pending_count": 1}
+
+        def apply_pending(self, landmark_id):
+            return {"added_count": 1, "removed_count": 0, "published_count": 1, "pending_count": 0}
 
     contributor, landmark = owned_landmark
     other = create_member(db_session, MembershipTier.FREE, role=UserRole.LEVEL1.value)
@@ -117,7 +120,7 @@ def test_album_endpoints_require_contributor_or_admin(client, app, db_session, o
         headers=contributor_headers,
     )
     assert submit.status_code == 200
-    assert "重新审核" in submit.json()["review_note"]
+    assert "提交审核" in submit.json()["review_note"]
     db_session.expire_all()
     assert landmark.verification_status == VerificationStatus.CANDIDATE
     assert landmark.published_at is None

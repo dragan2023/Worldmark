@@ -110,3 +110,16 @@
 .key-return{margin-top:18px;font-size:13px;color:var(--muted)}
 .key-return a{color:var(--indigo)}
 @media(max-width:600px){.key-usage dl{grid-template-columns:1fr;gap:2px}}
+
+/* 审核详情：相册分组（已发布 / 待审核 / 草稿） */
+.key-badge.pending { background: rgba(169,129,47,.16); color: #6F5214; }
+.lm-album-note {
+  margin: 6px 0 8px; padding: 8px 12px; font-size: 0.82rem; line-height: 1.6;
+  background: rgba(169,129,47,.10); border-left: 4px solid var(--gold); border-radius: 0 8px 8px 0;
+  color: var(--ink2);
+}
+.lm-photo-group { margin-bottom: 14px; }
+.lm-photo-group-title { font-family: var(--serif); font-size: 0.86rem; color: var(--ink2); margin: 10px 0 6px; }
+.lm-photo img { cursor: zoom-in; }
+.lm-photo img:hover { border-color: var(--indigo); }
+.lm-photo-group-title + .lm-photos .lm-photo img { height: 132px; }

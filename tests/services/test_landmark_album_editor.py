@@ -214,7 +214,8 @@ def test_ai_download_carries_commons_license_metadata(db_session, project_root, 
     assert photo.source_url == "https://commons.wikimedia.org/wiki/File:Yingxian_Pagoda.jpg"
 
 
-def test_submit_moves_staged_files_and_updates_manifest(db_session, project_root, landmark):
+def test_submit_stages_proposal_and_apply_publishes(db_session, project_root, landmark):
+    """提交只生成待审核提案；管理员审批通过（apply_pending）后才落库公开。"""
     editor = build_full_editor(
         db_session,
         project_root,
@@ -223,42 +224,68 @@ def test_submit_moves_staged_files_and_updates_manifest(db_session, project_root
     )
     upload = editor.save_upload(landmark.id, "new.png", PNG_BYTES, "image/png")
     ai = editor.ai_download(landmark.id).saved[0]
+    photos = [
+        {"kind": "published", "file": "game/existing-landmark/commons-01.jpg", "alt": "旧图保留", "license": "CC BY 4.0"},
+        {"kind": "upload", "file": upload.file, "alt": "新上传实景", "license": "自有版权"},
+        {"kind": "ai", "file": ai.file, "alt": "AI 下载图", "source_url": "https://page.example/ai"},
+    ]
 
-    result = editor.submit(
-        landmark.id,
-        [
-            {"kind": "published", "file": "game/existing-landmark/commons-01.jpg", "alt": "旧图保留", "license": "CC BY 4.0"},
-            {"kind": "upload", "file": upload.file, "alt": "新上传实景", "license": "自有版权"},
-            {"kind": "ai", "file": ai.file, "alt": "AI 下载图", "source_url": "https://page.example/ai"},
-        ],
-    )
+    result = editor.submit(landmark.id, photos, submitted_by="tester")
 
+    assert result["status"] == "pending_review"
+    assert result["pending_count"] == 3
     assert result["added_count"] == 2
-    assert result["removed_count"] == 0
-    manifest = json.loads((project_root / "data" / "contributions" / "landmark_albums" / "manifest.json").read_text(encoding="utf-8"))
-    entries = manifest["albums"][album_key(landmark.id)]
+    manifest_path = project_root / "data" / "contributions" / "landmark_albums" / "manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    # 待审核期间公开相册保持原样，暂存文件不移动
+    assert manifest["albums"]["game:应县木塔"] == [
+        {"file": "game/existing-landmark/commons-01.jpg", "alt": "旧图", "license": "CC BY 4.0", "credit": "某人"}
+    ]
+    assert len(editor.list_staged(landmark.id)) == 2
+    snapshot = editor.editor_snapshot(landmark.id)
+    assert snapshot["pending"]["count"] == 3
+    assert snapshot["pending"]["submitted_by"] == "tester"
+
+    applied = editor.apply_pending(landmark.id)
+
+    assert applied["status"] == "published"
+    assert applied["added_count"] == 2
+    assert applied["removed_count"] == 0
+    entries = json.loads(manifest_path.read_text(encoding="utf-8"))["albums"][album_key(landmark.id)]
     assert len(entries) == 3
     assert entries[0]["file"] == "game/existing-landmark/commons-01.jpg"
     new_files = [entries[1]["file"], entries[2]["file"]]
     assert all(item.startswith("game/existing-landmark/") for item in new_files)
     images_root = project_root / "data" / "contributions" / "landmark_albums" / "images"
     assert all((images_root / item).is_file() for item in new_files)
-    # 暂存区已清空，其他地标条目不受影响
+    # 暂存区与提案已清空，其他地标条目不受影响
     assert editor.list_staged(landmark.id) == ()
+    assert editor.pending(landmark.id) is None
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert "literature:别的地标" in manifest["albums"]
 
 
+def test_discard_pending_keeps_staged_files(db_session, project_root, landmark):
+    """驳回/撤销提案只删提案文件，暂存图片保留，贡献者可修改后重提。"""
+    editor = LandmarkAlbumEditorService(db_session, project_root, settings=get_settings())
+    upload = editor.save_upload(landmark.id, "a.png", PNG_BYTES, "image/png")
+    editor.submit(landmark.id, [{"kind": "upload", "file": upload.file, "alt": "新图"}])
+
+    assert editor.discard_pending(landmark.id) is True
+
+    assert editor.pending(landmark.id) is None
+    assert [item.file for item in editor.list_staged(landmark.id)] == [upload.file]
+
+
 def test_submit_moves_removed_published_to_trash(db_session, project_root, landmark):
-    upload = editor_for_trash = None
     editor = LandmarkAlbumEditorService(db_session, project_root, settings=get_settings())
     upload = editor.save_upload(landmark.id, "only.png", PNG_BYTES, "image/png")
-    editor.delete_staged(landmark.id, upload.file)
-    upload = editor.save_upload(landmark.id, "only.png", PNG_BYTES, "image/png")
 
-    result = editor.submit(
+    editor.submit(
         landmark.id,
         [{"kind": "upload", "file": upload.file, "alt": "替代旧图", "license": "自有版权"}],
     )
+    result = editor.apply_pending(landmark.id)
 
     assert result["removed_count"] == 1
     manifest = json.loads((project_root / "data" / "contributions" / "landmark_albums" / "manifest.json").read_text(encoding="utf-8"))

@@ -1,9 +1,11 @@
+from pathlib import Path
+
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
-from app.api.album import get_album_editor
+from app.api.album import get_album_editor, get_album_storage_root
 from app.core.auth import CurrentMember, require_admin
 from app.db.session import get_db
 from app.models.enums import VerificationStatus
@@ -11,7 +13,13 @@ from app.models.landmark import Landmark
 from app.models.user import User
 from app.services.data_quality import LandmarkDataQualityService
 from app.services.import_landmarks import LandmarkImportService
-from app.services.landmark_album_editor import LandmarkAlbumEditorService, LandmarkAlbumNotFound
+from app.services.landmark_album_editor import (
+    AlbumEditorError,
+    LandmarkAlbumEditorService,
+    LandmarkAlbumNotFound,
+    PENDING_SOURCE_LABELS,
+    read_pending,
+)
 from app.services.landmark_input import LandmarkInputError, apply_landmark_updates
 from app.services.review import LandmarkReviewService, ReviewValidationError
 from app.services.search_discovery import SearchDiscoveryService
@@ -53,7 +61,23 @@ def review_landmark(
     payload: ReviewRequest,
     member: CurrentMember = Depends(require_admin),
     db: Session = Depends(get_db),
+    editor: "LandmarkAlbumEditorService" = Depends(get_album_editor),
 ) -> dict[str, object]:
+    """审核判定。通过时把贡献者提交的「待审核相册」一并落库，驳回则撤销提案。"""
+    pending_applied = None
+    if payload.decision == VerificationStatus.VERIFIED:
+        try:
+            pending_applied = editor.apply_pending(landmark_id)
+        except LandmarkAlbumNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (AlbumEditorError, OSError) as exc:  # 文件系统异常：不改变审核结论，交给管理员重试
+            raise HTTPException(status_code=422, detail=f"相册落库失败：{exc}") from exc
+    elif payload.decision == VerificationStatus.REJECTED:
+        try:
+            editor.discard_pending(landmark_id)
+        except (AlbumEditorError, OSError):  # 撤销失败不应阻断驳回结论
+            pass
+
     try:
         landmark = LandmarkReviewService(db).review(
             landmark_id, payload.decision, payload.reason, _actor(member, db)
@@ -64,6 +88,7 @@ def review_landmark(
         "id": landmark.id,
         "verification_status": landmark.verification_status,
         "published": landmark.published_at is not None,
+        "album_published_count": (pending_applied or {}).get("published_count"),
     }
 
 @router.post("/landmarks/{landmark_id}/publish", dependencies=[Depends(require_admin)])
@@ -126,12 +151,13 @@ def admin_get_landmark(
     try:
         album = editor.editor_snapshot(landmark.id)
     except LandmarkAlbumNotFound:
-        album = {"published": [], "staged": []}
+        album = {"published": [], "staged": [], "pending": None}
     photos = []
     for entry in album.get("published", []):
         photos.append({
             "kind": "published",
-            "kind_label": "正式图",
+            "kind_label": "已发布",
+            "review_state": "published",
             "url": entry.get("url"),
             "alt": entry.get("alt"),
             "caption": entry.get("caption"),
@@ -139,18 +165,36 @@ def admin_get_landmark(
             "license": entry.get("license"),
             "source_url": entry.get("source_url"),
         })
-    for entry in album.get("staged", []):
-        data = dict(entry)
-        photos.append({
-            "kind": data.get("kind"),
-            "kind_label": "用户上传" if data.get("kind") == "upload" else "AI 找图",
-            "url": data.get("url"),
-            "alt": data.get("alt"),
-            "caption": data.get("caption"),
-            "credit": data.get("credit"),
-            "license": data.get("license"),
-            "source_url": data.get("source_url"),
-        })
+    pending = album.get("pending")
+    if pending:
+        # 已提交审核的相册：审核人看到的就是这次提交的完整工作集
+        for entry in pending.get("photos", []):
+            data = dict(entry)
+            photos.append({
+                "kind": data.get("kind"),
+                "kind_label": "待审核 · " + PENDING_SOURCE_LABELS.get(str(data.get("kind")), "图片"),
+                "review_state": "pending",
+                "url": data.get("url"),
+                "alt": data.get("alt"),
+                "caption": data.get("caption"),
+                "credit": data.get("credit"),
+                "license": data.get("license"),
+                "source_url": data.get("source_url"),
+            })
+    else:
+        for entry in album.get("staged", []):
+            data = dict(entry)
+            photos.append({
+                "kind": data.get("kind"),
+                "kind_label": "草稿 · " + PENDING_SOURCE_LABELS.get(str(data.get("kind")), "图片"),
+                "review_state": "draft",
+                "url": data.get("url"),
+                "alt": data.get("alt"),
+                "caption": data.get("caption"),
+                "credit": data.get("credit"),
+                "license": data.get("license"),
+                "source_url": data.get("source_url"),
+            })
 
     sources = [
         {
@@ -185,6 +229,11 @@ def admin_get_landmark(
         "sources": sources,
         "contributor": contribution.contributor_name if contribution else None,
         "contributor_user_id": contribution.contributor_user_id if contribution else None,
+        "pending_album": {
+            "count": pending.get("count", 0),
+            "submitted_at": pending.get("submitted_at"),
+            "submitted_by": pending.get("submitted_by"),
+        } if pending else None,
         "photos": photos,
     }
 
@@ -196,6 +245,7 @@ def admin_list_landmarks(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
+    storage_root: Path = Depends(get_album_storage_root),
 ) -> dict[str, object]:
     """地标管理列表：pending / verified / rejected / published / deleted / all。"""
     include_deleted = status_filter in ("deleted", "all")
@@ -246,6 +296,7 @@ def admin_list_landmarks(
             item.location.city_name,
             item.location.district_name,
         ]
+        proposal = read_pending(storage_root, item.id)
         items.append({
             "id": item.id,
             "name": item.name,
@@ -257,6 +308,7 @@ def admin_list_landmarks(
             "deleted": item.deleted_at is not None,
             "source_count": source_counts.get(item.id, 0),
             "contributor": contributors.get(item.id),
+            "pending_album_count": len(proposal.get("photos") or []) if proposal else 0,
             "created_at": item.created_at.isoformat() if item.created_at else None,
         })
     return {"total": total, "items": items}

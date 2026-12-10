@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=3">{% endblock %}
 {% block content %}
     <main class="catalog-shell detail-shell">
       <nav class="breadcrumb" aria-label="面包屑">
@@ -21,9 +21,9 @@
       </div>
 
       <section class="detail-section landmark-album-section">
-        <div class="album-heading"><div><h2>地标相册</h2></div><div class="album-heading-actions">{% if album_photos %}<span class="album-count">{{ album_photos|length }} 张</span>{% endif %}{% if can_edit %}<a class="album-manage-link" href="/landmarks/{{ item.id }}/album/edit">编辑内容与相册</a>{% endif %}</div></div>
+        <div class="album-heading"><div><h2>地标相册</h2></div><div class="album-heading-actions">{% if album_photos %}<span class="album-count">{{ album_photos|length }} 张 · 点击可看大图</span>{% endif %}{% if can_edit %}<a class="album-manage-link" href="/intake?landmark_id={{ item.id }}">编辑内容与相册</a>{% endif %}</div></div>
         {% if album_photos %}
-        <div class="album-carousel" data-album-carousel><div class="album-track" data-album-track tabindex="0" aria-label="{{ item.name }}相册，可左右滑动浏览">{% for photo in album_photos %}<figure class="album-card"><img src="{{ photo.url }}" alt="{{ photo.alt }}" loading="lazy"><figcaption>{% if photo.caption %}<strong>{{ photo.caption }}</strong>{% endif %}{% if photo.credit or photo.license_note %}<span>{% if photo.credit %}{{ photo.credit }}{% endif %}{% if photo.credit and photo.license_note %} · {% endif %}{% if photo.license_note %}{{ photo.license_note }}{% endif %}</span>{% endif %}{% if photo.source_url %}<a href="{{ photo.source_url }}" rel="noopener noreferrer" target="_blank">图片来源</a>{% endif %}</figcaption></figure>{% endfor %}</div><div class="album-controls"><button type="button" class="album-button" data-album-previous aria-label="上一张图片">←</button><div class="album-progress" data-album-progress aria-hidden="true"></div><button type="button" class="album-button" data-album-next aria-label="下一张图片">→</button></div></div>
+        <div class="album-carousel" data-album-carousel><div class="album-track" data-album-track tabindex="0" aria-label="{{ item.name }}相册，可左右滑动浏览">{% for photo in album_photos %}<figure class="album-card"><img src="{{ photo.url }}" alt="{{ photo.alt }}" loading="lazy" data-lightbox data-lightbox-group="landmark-{{ item.id }}" data-lightbox-src="{{ photo.url }}" data-lightbox-caption="{{ photo.caption or photo.alt }}"><figcaption>{% if photo.caption %}<strong>{{ photo.caption }}</strong>{% endif %}{% if photo.credit or photo.license_note %}<span>{% if photo.credit %}{{ photo.credit }}{% endif %}{% if photo.credit and photo.license_note %} · {% endif %}{% if photo.license_note %}{{ photo.license_note }}{% endif %}</span>{% endif %}{% if photo.source_url %}<a href="{{ photo.source_url }}" rel="noopener noreferrer" target="_blank">图片来源</a>{% endif %}</figcaption></figure>{% endfor %}</div><div class="album-controls"><button type="button" class="album-button" data-album-previous aria-label="上一张图片">←</button><div class="album-progress" data-album-progress aria-hidden="true"></div><button type="button" class="album-button" data-album-next aria-label="下一张图片">→</button></div></div>
         {% else %}
         <p class="album-empty">暂无已授权的本地图片。共创者可按相册目录说明添加图片与署名信息，审核通过后会自动在这里展示。</p>
         {% endif %}
@@ -36,4 +36,4 @@
       <p class="disclaimer">地标信息仅供行前参考，请以现场公告和官方渠道为准。</p>
     </main>
 {% endblock %}
-{% block scripts %}<script src="/static/js/landmark-album.js"></script>{% endblock %}
+{% block scripts %}<script src="/static/js/lightbox.js"></script><script src="/static/js/landmark-album.js"></script>{% endblock %}

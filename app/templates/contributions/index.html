@@ -3,7 +3,7 @@
 {% block content %}
     <main class="catalog-shell contributions-shell">
       <h1>我的共创记录</h1>
-      <p class="intro">这里只有你自己提交的条目。修改内容或相册后会暂时下架并进入重新审核，审核通过后才会再次公开。</p>
+      <p class="intro">这里只有你自己提交的条目。文字与相册提交后统一进入管理员审核，审核通过后才会公开；修改已发布条目会暂时下架并重新审核。</p>
 
       {% if result["items"] %}
       <section class="contribution-records" aria-label="我的共创记录">
@@ -26,7 +26,7 @@
           <p class="record-feedback">已提交，等待管理员审核。</p>
           {% endif %}
           {% if item.can_edit %}
-          <p class="record-actions"><a class="secondary-button" href="/landmarks/{{ item.landmark_id }}/album/edit">编辑内容与相册</a></p>
+          <p class="record-actions"><a class="secondary-button" href="/intake?landmark_id={{ item.landmark_id }}">编辑文字与相册</a></p>
           {% endif %}
         </article>
         {% endfor %}

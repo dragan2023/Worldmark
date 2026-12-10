@@ -22,7 +22,10 @@ class DeepSeekItineraryGenerator:
 3. landmark_id 只能使用候选地标清单中的 id，不能编造。
 4. 必去 landmark_id 必须全部出现。
 5. 同一天优先安排相邻区域，避免折返；有住宿信息时，以住宿为日常动线锚点。
-6. 交通、住宿、预算和本地旅行资料是规划依据；价格、余票和营业信息均须以出发前实际查询为准。"""
+6. 交通、住宿、预算和本地旅行资料是规划依据；价格、余票和营业信息均须以出发前实际查询为准。
+7. 同一 landmark_id 在整趟行程中最多安排一次；候选地标少于天数时，某天可以不安排地标
+   （系统会用已检索的周边景点与餐饮填补），绝不要靠重复同一地标凑满日程。
+8. planning_context.nearby_pois 只是周边地点参考，不要写进 stops（stops 的 landmark_id 只能取候选清单）。"""
 
     def __init__(self, client: DeepSeekClient) -> None:
         self._client = client
@@ -96,6 +99,8 @@ class DeepSeekItineraryGenerator:
             f"行程天数：{total_days}；每日可安排时长：约 {daily_hours} 小时。\n"
             f"必去地标编号：{must_visit_ids or []}。\n"
             "请完整覆盖所有行程日；根据实际体验合理决定每天的地标数量和停留时长，不使用固定数量上限。\n"
+            "同一地标不要跨天重复；候选地标不够填满天数时，某天可以只写摘要、不安排地标。\n"
+            "摘要面向用户，只写自然语言行程，不要出现 stops、landmark_id 等字段名或「系统会补齐」这类解释。\n"
             f"候选地标清单：\n{json.dumps(candidate_rows, ensure_ascii=False, default=str)}\n\n"
             f"交通、住宿、预算和本地旅行资料：\n{json.dumps(planning_context, ensure_ascii=False, default=str)}\n\n"
             f"输出结构示例：\n{json.dumps(example, ensure_ascii=False, default=str)}"

@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from dataclasses import replace
+import logging
 import re
 
 from sqlalchemy import select
@@ -20,12 +21,26 @@ from app.services.confirmed_itinerary import ConfirmedItineraryBuilder
 from app.services.geocoding import gcj02_to_wgs84
 from app.services.itinerary_validator import ItineraryValidationError, ItineraryValidator
 from app.services.landmark_catalog import CatalogFilters, published_landmark_statement
-from app.services.mock_itinerary_generator import MockItineraryGenerator, PlannedDay
+from app.services.mock_itinerary_generator import MockItineraryGenerator, PlannedDay, PlannedStop
+from app.services.nearby_pois import SOURCE_LABEL, NearbyPoi, NearbyPoiService
 from app.services.meituan_itinerary_parser import MeituanItineraryParser
-from app.services.route_optimizer import RouteOptimizer
+from app.services.intercity_transport import IntercityLeg, IntercityTransportPlanner
+from app.services.route_optimizer import RouteOptimizer, haversine_meters
 from app.services.trip_skeleton import TripSkeletonBuilder
 from app.services.travel_enrichment import TravelEnrichmentService
 from app.services.travel_price_completion import TravelPriceCompletionService
+
+
+def _mention_covered(name: str, text: str) -> bool:
+    """摘要里已提到该地点（允许省略城市前缀，如「市博物馆」代替「石家庄市博物馆」）。"""
+    if not name or not text:
+        return False
+    if name in text:
+        return True
+    return len(name) >= 4 and any(name[index:] in text for index in range(1, len(name) - 2))
+
+
+logger = logging.getLogger("app.services.itinerary")
 
 
 class ItineraryNotFound(ValueError):
@@ -85,6 +100,10 @@ class ItineraryPlannerService:
             search_api_key=search_key,
             amap=AmapWebService(amap_key) if amap_key else None,
         )
+
+    def _build_intercity_planner(self) -> IntercityTransportPlanner:
+        key = self._settings.deepseek_api_key.get_secret_value() if self._settings.deepseek_api_key else None
+        return IntercityTransportPlanner(key, self._settings.deepseek_base_url)
 
     def _build_price_completion(self) -> TravelPriceCompletionService:
         effective_token = self._settings.effective_meituan_travel_token
@@ -156,7 +175,319 @@ class ItineraryPlannerService:
         except ItineraryGenerationError:
             return self._mock_generator.generate(candidates, must_visit_ids, start_date, day_count, daily_hours), self._mock_generator.version
 
-    def create(self, user_id: int, request: ItineraryCreateRequest) -> Itinerary:
+    # ------------------------------------------------------ 周边景点与餐饮补充
+
+    def _build_nearby_poi_service(self) -> NearbyPoiService | None:
+        key = self._settings.deepseek_api_key.get_secret_value() if self._settings.deepseek_api_key else None
+        if not key:
+            return None
+        llm = DeepSeekClient(
+            key,
+            self._settings.deepseek_base_url,
+            self._settings.deepseek_model,
+            thinking=self._settings.deepseek_thinking,
+        )
+        amap_key = self._settings.amap_web_service_api_key.get_secret_value() if self._settings.amap_web_service_api_key else None
+        return NearbyPoiService(
+            key,
+            llm,
+            base_url=self._settings.deepseek_base_url,
+            amap=AmapWebService(amap_key) if amap_key else None,
+        )
+
+    def _collect_nearby_pois(
+        self,
+        request: ItineraryCreateRequest,
+        city_plan: list[dict],
+        candidates: list[Landmark],
+    ) -> dict[str, tuple[NearbyPoi, ...]]:
+        """仅当用户勾选「检索同城候选景点与餐饮」时检索；失败返回空，不影响主流程。"""
+        if not request.auto_fill_nearby:
+            return {}
+        service = self._build_nearby_poi_service()
+        if service is None or not service.available:
+            return {}
+        names_by_city = self._landmark_names_by_city(candidates)
+        result: dict[str, tuple[NearbyPoi, ...]] = {}
+        for row in city_plan:
+            city = row.get("city")
+            if not city:
+                continue
+            found = service.find(
+                city,
+                list(request.interests),
+                exclude_names=names_by_city.get(city, []),
+                limit=14,
+            )
+            if found:
+                result[city] = found
+        return result
+
+    @staticmethod
+    def _nearby_planning_context(
+        request: ItineraryCreateRequest,
+        city_plan: list[dict],
+        nearby_by_city: dict[str, tuple[NearbyPoi, ...]],
+    ) -> dict:
+        """给生成器的上下文：让模型知道每天的城市与可用周边地点，避免反复安排同一地标。"""
+        return {
+            "user_preferences": {
+                "interests": list(request.interests),
+                "free_text": request.free_text,
+                "transport_preference": request.transport_preference,
+                "traveler_count": request.traveler_count,
+            },
+            "city_plan": [
+                {"city": row.get("city"), "days": row.get("days"), "start_date": row.get("start_date")}
+                for row in city_plan
+            ],
+            "nearby_pois": {
+                city: [{"name": poi.name, "kind": poi.kind} for poi in pois]
+                for city, pois in nearby_by_city.items()
+            },
+        }
+
+    @staticmethod
+    def _fill_with_nearby(
+        planned_days: tuple[PlannedDay, ...],
+        candidates: list[Landmark],
+        nearby_by_city: dict[str, tuple[NearbyPoi, ...]],
+    ) -> tuple[tuple[PlannedDay, ...], dict[int, list[dict]]]:
+        """去掉跨天重复的 IP 地标，再用检索到的周边景点/餐饮把空档填满。
+
+        只有两个必去地标却安排了四天时，模型会把同一地标排到多天；这里保留每个
+        地标的首日安排，其余空档交给真实检索到的周边地点，避免「反复跑同一处」。
+        """
+        by_id = {item.id: item for item in candidates}
+        city_by_id = {
+            item.id: (item.location.city_name if item.location and item.location.city_name else None)
+            for item in candidates
+        }
+        coords = {
+            item.id: (item.location.latitude, item.location.longitude)
+            for item in candidates
+            if item.location is not None
+            and item.location.latitude is not None
+            and item.location.longitude is not None
+        }
+        pools = {city: list(pois) for city, pois in nearby_by_city.items()}
+        seen: set[int] = set()
+        supplemental: dict[int, list[dict]] = {}
+        result: list[PlannedDay] = []
+        last_city: str | None = next(iter(pools), None)
+
+        for day in planned_days:
+            day_city = city_by_id.get(day.stops[0].landmark_id) if day.stops else last_city
+            day_city = day_city or last_city
+            if day_city:
+                last_city = day_city
+            kept: list[PlannedStop] = []
+            dropped = False
+            for stop in day.stops:
+                if stop.landmark_id in seen:
+                    dropped = True
+                    continue
+                seen.add(stop.landmark_id)
+                kept.append(stop)
+
+            items = ItineraryPlannerService._pick_nearby_items(
+                day_city, tuple(kept), pools.get(day_city or "", []), coords
+            )
+            if items:
+                supplemental[day.day_number] = items
+            summary = (
+                ItineraryPlannerService._resummarize(day_city, kept, items, by_id) if dropped else day.summary
+            )
+            summary = ItineraryPlannerService._sanitize_summary(ItineraryPlannerService._append_extras(summary, items))
+            result.append(replace(day, stops=tuple(kept), summary=summary))
+        return tuple(result), supplemental
+
+    # 补充点位的候选时间段（按优先级）；实际取用前会与当天已有安排做冲突检查
+    _SCENIC_SLOTS = ("09:00", "13:30", "15:00", "16:30", "10:30", "19:00")
+    _LUNCH_SLOTS = ("12:00", "11:30", "12:30", "14:00", "14:30")
+    _DINNER_SLOTS = ("18:30", "19:00", "19:30")
+
+    @staticmethod
+    def _pick_nearby_items(
+        city: str | None,
+        stops: tuple[PlannedStop, ...],
+        pool: list[NearbyPoi],
+        coords: dict[int, tuple[float, float]] | None = None,
+    ) -> list[dict]:
+        """按当天已有的地标数量补足行程：景点、午餐、晚餐各就各位。"""
+        if not city or not pool:
+            return []
+        scenic_wanted = 2 if not stops else (1 if len(stops) < 2 else 0)
+        occupied = [
+            (
+                ItineraryPlannerService._minutes(stop.time_slot),
+                ItineraryPlannerService._minutes(stop.time_slot) + max(stop.planned_minutes, 30),
+            )
+            for stop in stops
+        ]
+        items: list[dict] = []
+        anchor: tuple[float, float] | None = coords.get(stops[0].landmark_id) if stops else None
+
+        def take(kind: str) -> NearbyPoi | None:
+            """同类型里优先选离上一站最近的，避免一天里横跨半座城。"""
+            candidates = [
+                (index, poi) for index, poi in enumerate(pool)
+                if poi.kind == kind and poi.latitude is not None and poi.longitude is not None
+            ]
+            if candidates and anchor is not None:
+                index, poi = min(
+                    candidates,
+                    key=lambda pair: haversine_meters(anchor, (pair[1].latitude, pair[1].longitude)),
+                )
+                pool.pop(index)
+                return poi
+            for index, poi in enumerate(pool):
+                if poi.kind == kind:
+                    return pool.pop(index)
+            return None
+
+        def remember(poi: NearbyPoi) -> None:
+            nonlocal anchor
+            if poi.latitude is not None and poi.longitude is not None:
+                anchor = (poi.latitude, poi.longitude)
+
+        def claim(slots, minutes: int) -> str | None:
+            for slot in slots:
+                start = ItineraryPlannerService._minutes(slot)
+                end = start + minutes
+                if all(end <= busy_start or start >= busy_end for busy_start, busy_end in occupied):
+                    occupied.append((start, end))
+                    return slot
+            return None
+
+        for _ in range(scenic_wanted):
+            poi = take("scenic")
+            if poi is None:
+                break
+            slot = claim(ItineraryPlannerService._SCENIC_SLOTS, 90)
+            if slot is None:
+                pool.append(poi)
+                break
+            items.append(ItineraryPlannerService._nearby_item(poi, slot, 90, "周边景点"))
+            remember(poi)
+
+        for slots, minutes, label in (
+            (ItineraryPlannerService._LUNCH_SLOTS, 60, "特色餐饮"),
+            (ItineraryPlannerService._DINNER_SLOTS, 90, "特色餐饮"),
+        ):
+            food = take("food")
+            if food is None:
+                break
+            slot = claim(slots, minutes)
+            if slot is None:
+                pool.append(food)
+                continue
+            items.append(ItineraryPlannerService._nearby_item(food, slot, minutes, label))
+            remember(food)
+
+        items.sort(key=lambda item: item["time_slot"])
+        ItineraryPlannerService._annotate_local_transport(items, stops, coords or {})
+        return items
+
+    @staticmethod
+    def _annotate_local_transport(
+        items: list[dict],
+        stops: tuple[PlannedStop, ...],
+        coords: dict[int, tuple[float, float]],
+    ) -> None:
+        """按时间顺序给补充点位写「距上一站多远、怎么过去」，缺坐标就留空不猜。"""
+        points: list[tuple[int, tuple[float, float]]] = []
+        for stop in stops:
+            point = coords.get(stop.landmark_id)
+            if point:
+                points.append((ItineraryPlannerService._minutes(stop.time_slot), point))
+        points.sort()
+        for item in items:
+            latitude, longitude = item.get("latitude"), item.get("longitude")
+            start = ItineraryPlannerService._minutes(item["time_slot"])
+            previous = [(minute, point) for minute, point in points if minute <= start]
+            if latitude is None or longitude is None:
+                item["transport"] = "按当天动线前往"
+                continue
+            if not previous:
+                item["transport"] = "当日首站，从住宿或车站前往"
+                points.append((start, (latitude, longitude)))
+                continue
+            distance = haversine_meters(previous[-1][1], (latitude, longitude))
+            if distance < 1200:
+                item["transport"] = f"距上一站约 {distance:.0f} 米，步行可达"
+            else:
+                km = distance / 1000
+                speed = 16 if km <= 3 else (22 if km <= 10 else 32)
+                minutes = max(5, round(km / speed * 60))
+                item["transport"] = f"距上一站约 {km:.1f} km，打车/公交约 {minutes} 分钟"
+            points.append((start, (latitude, longitude)))
+
+    @staticmethod
+    def _minutes(slot: str) -> int:
+        try:
+            hour, minute = (int(value) for value in str(slot).split(":", 1))
+        except (TypeError, ValueError):
+            return 9 * 60
+        return hour * 60 + minute
+
+    @staticmethod
+    def _nearby_item(poi: NearbyPoi, time_slot: str, minutes: int, label: str) -> dict:
+        return {
+            "type": label,
+            "name": poi.name,
+            "city": poi.city,
+            "time_slot": time_slot,
+            "planned_minutes": minutes,
+            "source": SOURCE_LABEL,
+            "source_url": poi.url,
+            "note": poi.why or "检索到的周边选择；开放时间、预约与价格请在出发前确认。",
+            "price": 0,
+            "price_missing": True,
+            "latitude": poi.latitude,
+            "longitude": poi.longitude,
+            "address": poi.address,
+        }
+
+    @staticmethod
+    def _sanitize_summary(summary: str | None) -> str | None:
+        """去掉模型把提示词字段名（stops）抄进用户可见摘要的残留。"""
+        if not summary:
+            return summary
+        cleaned = re.sub(r"[，,；;]?\s*stops\s*[^。；;]*", "", summary, flags=re.IGNORECASE)
+        cleaned = re.sub(r"[，,；;]\s*。", "。", cleaned).strip()
+        return cleaned or summary
+
+    @staticmethod
+    def _append_extras(summary: str | None, items: list[dict]) -> str | None:
+        """把补充点位写进当天摘要，避免摘要只提 IP 地标、与实际安排不一致。"""
+        if not items:
+            return summary
+        text = summary or ""
+        missing = [item["name"] for item in items if not _mention_covered(item["name"], text)]
+        if not missing:
+            return summary
+        base = (summary or "").rstrip("。；;，,")
+        tail = f"周边补充：{'、'.join(missing)}（检索来源，开放与预约请出发前确认）。"
+        return f"{base}。{tail}" if base else tail
+
+    @staticmethod
+    def _resummarize(
+        city: str | None,
+        stops: list[PlannedStop],
+        items: list[dict],
+        by_id: dict[int, Landmark],
+    ) -> str:
+        landmark_names = "、".join(by_id[stop.landmark_id].name for stop in stops if stop.landmark_id in by_id)
+        extra_names = "、".join(item["name"] for item in items)
+        where = city or "目的地"
+        if not stops:
+            head = f"{where}周边：{extra_names}。" if extra_names else f"{where}自由活动。"
+            return f"{head}本日不再重复安排已游览过的 IP 地标，用于补足周边体验与休整。"
+        tail = f"同区域补充{extra_names}。" if extra_names else ""
+        return f"{where}：{landmark_names}。{tail}已按区域就近安排，减少往返。"
+
+    def create(self, user_id: int, request: ItineraryCreateRequest, *, complete_details: bool = True) -> Itinerary:
         day_count = (request.end_date - request.start_date).days + 1
         candidates = self._load_candidates(request)
         if not candidates:
@@ -210,19 +541,26 @@ class ItineraryPlannerService:
                 )
                 if structured_plan.items:
                     structured_plan = self._align_plan_cities(structured_plan, city_plan, request.start_date)
-                    structured_plan = self._price_completion.complete_transport(
-                        structured_plan, request, destination_city or "待确认", city_plan=city_plan
-                    )
-                    structured_plan = self._price_completion.complete_lodging(
-                        structured_plan, request, destination_city or "待确认", city_plan=city_plan
-                    )
-                    structured_plan = self._price_completion.complete(structured_plan)
+                    if complete_details:
+                        structured_plan = self._price_completion.complete_transport(
+                            structured_plan, request, destination_city or "待确认", city_plan=city_plan
+                        )
+                        structured_plan = self._price_completion.complete_lodging(
+                            structured_plan, request, destination_city or "待确认", city_plan=city_plan
+                        )
+                        structured_plan = self._price_completion.complete(structured_plan)
                     planned_days, supplemental_by_day, travel_context_by_day = self._merge_meituan_plan(
                         structured_plan, planned_days, supplemental_by_day, travel_context_by_day
                     )
                     lodging_reference = self._meituan_lodging_reference(structured_plan)
                     transport_reference = self._meituan_transport_reference(structured_plan)
                     budget_summary = {**structured_plan.budget, "budget_amount": request.budget_amount}
+                    if not complete_details:
+                        budget_summary = {
+                            **budget_summary,
+                            "detail_status": "pending",
+                            "status": "行程主体已生成，价格、大交通与住宿细节正在后台补全。",
+                        }
                     generator_version = "meituan-skill-v1"
                 else:
                     generator_version = self._confirmed_generator.version
@@ -230,20 +568,30 @@ class ItineraryPlannerService:
             else:
                 generator_version = self._confirmed_generator.version
         else:
+            nearby_by_city = self._collect_nearby_pois(request, city_plan, candidates)
             planned_days, generator_version = self._generate_with_fallback(
                 candidates,
                 request.must_visit_landmark_ids,
                 request.start_date,
                 day_count,
                 request.daily_hours,
-                planning_context=None,
+                planning_context=self._nearby_planning_context(request, city_plan, nearby_by_city),
             )
             planned_days = self._cluster_days_by_city(planned_days, candidates, request.must_visit_landmark_ids, request.daily_hours)
+            planned_days, supplemental_by_day = self._fill_with_nearby(
+                planned_days, candidates, nearby_by_city
+            )
             lodging_coordinate = self._lodging_coordinate(request, destination_city)
-            supplemental_by_day = {}
-            travel_context_by_day = self._base_day_contexts(request, planned_days, candidates, destination_city)
-            lodging_reference = {"status": "未确认", "note": "请参考美团酒旅官方建议后自行确认住宿。"}
-            transport_reference = {"status": "未确认", "note": "请参考美团酒旅官方建议后自行确认交通。", "legs": []}
+            transport_legs = self._base_transport_legs(request, city_plan)
+            travel_context_by_day = self._base_day_contexts(
+                request, planned_days, candidates, destination_city, transport_legs
+            )
+            lodging_reference = self._base_lodging_reference(request, destination_city)
+            transport_reference = {
+                "status": "参考建议" if transport_legs else "无需跨城大交通",
+                "note": "班次与票价请在出发前用 12306 / 航司 / 美团核对。",
+                "legs": [leg.as_dict() for leg in transport_legs],
+            }
             budget_summary = {"budget_amount": request.budget_amount, "estimated_amount": None, "status": "未写入未确认的动态价格", "breakdown": {}}
         planned_days = self._optimize_routes(planned_days, candidates, lodging_coordinate)
         self._validator.validate_days(planned_days, candidate_ids, day_count)
@@ -327,9 +675,17 @@ class ItineraryPlannerService:
             },
         }
 
-    def finalize(self, user_id: int, request: ItineraryCreateRequest) -> Itinerary:
+    def finalize(
+        self,
+        user_id: int,
+        request: ItineraryCreateRequest,
+        *,
+        defer_details: bool = True,
+    ) -> Itinerary:
         """外部增强路径：保留供应商内容在后台，只持久化标准化后的行程。"""
+        started = datetime.now(UTC)
         preview = self.preview_choices(request)
+        logger.info("itinerary stage=preview duration_ms=%d", int((datetime.now(UTC) - started).total_seconds() * 1000))
         plan = preview["meituan_plan"]
         if plan["status"] != "available" or not plan["content"]:
             warning = plan["warning"] or "暂时无法完成外部行程增强，请稍后重试。"
@@ -349,7 +705,33 @@ class ItineraryPlannerService:
                 "landmark_costs": [],
             }
         )
-        return self.create(user_id, final_request)
+        itinerary = self.create(user_id, final_request, complete_details=not defer_details)
+        logger.info(
+            "itinerary stage=finalize total_ms=%d",
+            int((datetime.now(UTC) - started).total_seconds() * 1000),
+        )
+        return itinerary
+
+    def complete_details(self, user_id: int, itinerary_id: int) -> Itinerary:
+        """后台补全：重新解析已保存的美团方案，补齐大交通/住宿/参考价，并清除 pending 标记。"""
+        itinerary = self.reprocess_meituan_plan(user_id, itinerary_id)
+        summary = dict(itinerary.budget_summary or {})
+        summary["detail_status"] = "done"
+        summary["status"] = summary.get("status") or "价格与交通细节已补全，出行前请核验。"
+        summary.pop("detail_error", None)
+        itinerary.budget_summary = summary
+        self._db.commit()
+        logger.info("itinerary stage=details done id=%s", itinerary_id)
+        return self.get_owned(user_id, itinerary_id)
+
+    def mark_details_failed(self, user_id: int, itinerary_id: int, reason: str) -> None:
+        """补全失败时保留已生成的行程，只把状态改成 failed，页面可重试。"""
+        itinerary = self.get_owned(user_id, itinerary_id)
+        summary = dict(itinerary.budget_summary or {})
+        summary["detail_status"] = "failed"
+        summary["detail_error"] = (reason or "补全失败")[:200]
+        itinerary.budget_summary = summary
+        self._db.commit()
 
     @staticmethod
     def _selection_limits(request: ItineraryCreateRequest) -> dict[str, int]:
@@ -368,35 +750,111 @@ class ItineraryPlannerService:
             "daily_attraction_capacity": max(1, request.daily_hours // 3),
         }
 
+    def _base_transport_legs(self, request: ItineraryCreateRequest, city_plan: list[dict]) -> list[IntercityLeg]:
+        """去程 / 跨城 / 返程三段大交通建议（检索参考，不编造班次）。"""
+        planner = self._build_intercity_planner()
+        cities = [row.get("city") for row in city_plan if row.get("city")]
+        if not cities:
+            return []
+        legs: list[IntercityLeg] = []
+        forward = planner.suggest(request.origin_city, cities[0], request.start_date, label="去程")
+        if forward:
+            legs.append(forward)
+        for index in range(1, len(city_plan)):
+            leg = planner.suggest(
+                city_plan[index - 1]["city"],
+                city_plan[index]["city"],
+                city_plan[index]["start_date"],
+                label="城市间移动",
+            )
+            if leg:
+                legs.append(leg)
+        back = planner.suggest(
+            cities[-1], request.return_city or request.origin_city, request.end_date, label="返程"
+        )
+        if back:
+            legs.append(back)
+        return legs
+
+    @staticmethod
+    def _base_lodging_reference(request: ItineraryCreateRequest, destination_city: str | None) -> dict:
+        """住宿参考：用户没订就给出区域建议，不虚构酒店名。"""
+        if request.lodging_mode == "none":
+            return {"status": "不安排住宿", "note": "本次行程未选择住宿安排。", "cities": []}
+        if request.lodging_name or request.lodging_address:
+            return {
+                "status": "用户已订",
+                "cities": [{
+                    "city": request.lodging_city or destination_city,
+                    "name": request.lodging_name,
+                    "address": request.lodging_address,
+                    "status": "用户已订",
+                }],
+            }
+        return {
+            "status": "建议",
+            "note": "建议住在市区地铁沿线、靠近次日首站的区域，出发前在美团/携程比价确认。",
+            "cities": [{"city": destination_city, "status": "待确认", "options": []}],
+        }
+
     @staticmethod
     def _base_day_contexts(
         request: ItineraryCreateRequest,
         planned_days: tuple[PlannedDay, ...],
         candidates: list[Landmark],
         destination_city: str | None,
+        transport_legs: list[IntercityLeg] | None = None,
     ) -> dict[int, dict]:
         city_by_id = {item.id: item.location.city_name if item.location else destination_city for item in candidates}
+        legs_by_label: dict[str, list[dict]] = {}
+        for leg in transport_legs or []:
+            legs_by_label.setdefault(leg.label, []).append(leg.as_dict())
         result: dict[int, dict] = {}
         previous_city = request.origin_city
         for day in planned_days:
             city = city_by_id.get(day.stops[0].landmark_id, destination_city) if day.stops else destination_city
-            legs = []
+            city = city or destination_city
+            legs: list[dict] = []
+            if day.day_number == 1:
+                legs.extend(legs_by_label.get("去程", []))
             if previous_city and city and previous_city != city:
-                legs.append({
-                    "label": "去程" if day.day_number == 1 else "城市间移动",
-                    "from": previous_city,
-                    "to": city,
-                    "date": day.itinerary_date.isoformat(),
-                    "note": "请参考美团酒旅官方建议后自行确认班次。",
-                })
+                legs.extend(
+                    leg for leg in legs_by_label.get("城市间移动", [])
+                    if leg["to"] == city
+                )
+            if day.day_number == len(planned_days):
+                legs.extend(legs_by_label.get("返程", []))
+            lodging = ItineraryPlannerService._base_lodging_for_day(request, city, day, len(planned_days))
             result[day.day_number] = {
                 "city": city,
-                "lodging": {"mode": "none", "note": "请参考美团酒旅官方建议后自行确认住宿。"},
+                "lodging": lodging,
                 "intercity_transport": legs,
                 "confirmed_food_events": [],
             }
             previous_city = city
         return result
+
+    @staticmethod
+    def _base_lodging_for_day(
+        request: ItineraryCreateRequest,
+        city: str | None,
+        day: PlannedDay,
+        total_days: int,
+    ) -> dict:
+        if request.lodging_mode == "none":
+            return {"mode": "none", "note": "本次行程未安排住宿。"}
+        if request.lodging_name or request.lodging_address:
+            return {
+                "mode": "booked",
+                "name": request.lodging_name,
+                "address": request.lodging_address,
+                "note": "已按你填写的住宿作为每天动线的起点与终点。",
+            }
+        return {
+            "mode": "recommend",
+            "name": None,
+            "note": f"建议住在{city or '市区'}地铁沿线、靠近次日首站的区域；出发前在美团或携程比价后确认。",
+        }
 
     @staticmethod
     def _merge_meituan_plan(
@@ -481,6 +939,11 @@ class ItineraryPlannerService:
             "origin_city": itinerary.origin_city,
             "return_city": itinerary.return_city,
             "traveler_count": itinerary.traveler_count,
+            # 住宿偏好必须带上：否则「不安排住宿」的行程会在补全时又冒出酒店
+            "lodging_mode": itinerary.lodging_mode,
+            "lodging_name": itinerary.lodging_name,
+            "lodging_address": itinerary.lodging_address,
+            "lodging_city": itinerary.lodging_city,
         })()
         structured_plan = self._price_completion.complete_transport(
             structured_plan, reprocess_request, itinerary.destination_city or "待确认", city_plan=city_plan

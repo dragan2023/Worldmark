@@ -103,3 +103,11 @@ def test_discovery_records_references_without_daily_quota(db_session):
     assert search_run.result_count == 1
     assert search_run.references[0].url == "https://example.org"
     assert second.id != search_run.id
+
+
+def test_search_status_errors_are_readable():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, json={"error": {"message": "invalid key"}})
+
+    with pytest.raises(SearchProviderError, match="Key"):
+        DeepSeekWebSearchProvider("k", transport=httpx.MockTransport(handler)).search("x")

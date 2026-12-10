@@ -17,7 +17,34 @@ class DeepSeekConfigurationError(RuntimeError):
 
 
 class DeepSeekClientError(RuntimeError):
-    """Raised when DeepSeek rejects, fails, or returns an unusable payload."""
+    """Raised when DeepSeek rejects, fails, or returns an unusable payload.
+
+    ``retryable`` 区分「可重试」（限速/5xx/网络抖动）与「重试无意义」
+    （Key 无效、余额不足、参数错误），避免对鉴权失败做三次无效重试。
+    """
+
+    def __init__(self, message: str, *, retryable: bool = True) -> None:
+        super().__init__(message)
+        self.retryable = retryable
+
+
+_NON_RETRYABLE_STATUS = {400, 401, 402, 403, 404, 422}
+
+
+# 常见错误码 → 可读提示：避免把「请求失败」四个字直接甩给用户。
+_STATUS_MESSAGES = {
+    400: "DeepSeek 请求参数不合法，请检查输入内容。",
+    401: "DeepSeek API Key 无效或未授权，请到「个人密钥」页检查。",
+    402: "DeepSeek 账户余额不足，无法继续生成。",
+    429: "DeepSeek 请求过于频繁（限速），请稍后重试。",
+    500: "DeepSeek 服务内部错误，请稍后重试。",
+    503: "DeepSeek 服务暂时不可用，请稍后重试。",
+    504: "DeepSeek 响应超时，请稍后重试。",
+}
+
+
+def _status_message(status_code: int) -> str:
+    return _STATUS_MESSAGES.get(status_code, f"DeepSeek 请求失败（HTTP {status_code}）。")
 
 
 def repair_truncated_json(raw: str) -> str:
@@ -144,6 +171,8 @@ class DeepSeekClient:
                 raise
             except DeepSeekClientError as exc:
                 last_error = exc
+                if not exc.retryable:
+                    raise
                 continue
 
             content = self._extract_content(body)
@@ -190,8 +219,14 @@ class DeepSeekClient:
             with httpx.Client(timeout=60.0, transport=self._transport) as client:
                 response = client.post(f"{self._base_url}/chat/completions", headers=headers, json=payload)
                 response.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            raise DeepSeekClientError(
+                _status_message(status_code),
+                retryable=status_code not in _NON_RETRYABLE_STATUS,
+            ) from exc
         except httpx.HTTPError as exc:
-            raise DeepSeekClientError("DeepSeek chat completions request failed.") from exc
+            raise DeepSeekClientError("无法连接 DeepSeek 模型服务，请检查网络或代理设置。") from exc
         try:
             body = response.json()
         except json.JSONDecodeError as exc:

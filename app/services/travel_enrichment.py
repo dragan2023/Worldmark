@@ -20,6 +20,10 @@ _MONEY = re.compile(r"(?:\u00a5|\uffe5)\s*(\d+(?:\.\d+)?)")
 logger = logging.getLogger("app.integrations.travel")
 
 
+def _elapsed_ms(started: datetime) -> int:
+    return int((datetime.now(UTC) - started).total_seconds() * 1000)
+
+
 def _short(message: str, limit: int = 160) -> str:
     """日志只保留可定位的短原因，避免整段上游内容进入日志。"""
     text = " ".join((message or "").split())
@@ -61,6 +65,16 @@ class TravelEnrichmentService:
         self._search = DeepSeekWebSearchProvider(search_api_key) if search_api_key else None
         self._amap = amap
 
+    # 响应里出现这些标记，说明已经是逐日行程，只是解析器没全部识别：不必再花 1–2 分钟重问
+    _DAY_MARKERS = ("第1天", "第 1 天", "第一天", "Day 1", "行程概览", "🗓")
+
+    @classmethod
+    def _should_retry(cls, content: str | None) -> bool:
+        text = (content or "").strip()
+        if len(text) < 400:
+            return True
+        return not any(marker in text for marker in cls._DAY_MARKERS)
+
     def plan(
         self,
         request,
@@ -82,6 +96,7 @@ class TravelEnrichmentService:
             logger.info("provider=meituan outcome=unavailable reason=not_configured")
             return MeituanTravelPlan("unavailable", None, self.meituan_source, None, "美团酒旅官方 Skill 未配置。")
         query = self._build_plan_query(request, city_plan, landmark_names_by_city)
+        started = datetime.now(UTC)
         try:
             result = self._adapter.query(cities[0], query, origin_query=query)
         except MeituanMcpUnavailable as exc:
@@ -90,9 +105,17 @@ class TravelEnrichmentService:
         except MeituanMcpError as exc:
             logger.warning("provider=meituan outcome=failed reason=%s", _short(str(exc)))
             return MeituanTravelPlan("failed", None, self.meituan_source, None, str(exc))
+        primary_ms = _elapsed_ms(started)
         if self._has_daily_items(result.content, request, cities[0]):
-            logger.info("provider=meituan outcome=available calls=1")
+            logger.info("provider=meituan outcome=available calls=1 duration_ms=%d", primary_ms)
             return MeituanTravelPlan("available", result.content, result.source, result.queried_at)
+        if not self._should_retry(result.content):
+            # 内容已是逐日结构（只是没有解析出景点/餐饮），重问收益低、代价 1–2 分钟
+            logger.info(
+                "provider=meituan outcome=available calls=1 reason=structured_enough duration_ms=%d", primary_ms
+            )
+            return MeituanTravelPlan("available", result.content, result.source, result.queried_at)
+        retry_started = datetime.now(UTC)
         retry_query = self._build_repair_query(request, city_plan, landmark_names_by_city)
         try:
             retry = self._adapter.query(cities[0], retry_query, origin_query=retry_query)
@@ -103,7 +126,10 @@ class TravelEnrichmentService:
             logger.warning("provider=meituan outcome=failed calls=2 reason=%s", _short(str(exc)))
             return MeituanTravelPlan("failed", None, self.meituan_source, None, str(exc))
         if self._has_daily_items(retry.content, request, cities[0]):
-            logger.info("provider=meituan outcome=available calls=2")
+            logger.info(
+                "provider=meituan outcome=available calls=2 duration_ms=%d retry_ms=%d",
+                primary_ms + _elapsed_ms(retry_started), _elapsed_ms(retry_started),
+            )
             return MeituanTravelPlan("available", retry.content, retry.source, retry.queried_at)
         logger.warning("provider=meituan outcome=failed calls=2 reason=no_daily_items")
         return MeituanTravelPlan("failed", None, self.meituan_source, None, "暂未获得可用的分日行程信息，请稍后重试。")

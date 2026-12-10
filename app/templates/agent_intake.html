@@ -2,35 +2,85 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{ title }}</title>
-    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/css/site.css?v=2"><link rel="stylesheet" href="/static/css/agent.css?v=2">
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/static/css/site.css?v=2"><link rel="stylesheet" href="/static/css/agent.css?v=3"><link rel="stylesheet" href="/static/css/album-editor.css?v=3">
   </head>
-  <body>
+  <body data-edit-landmark-id="{{ edit_landmark_id or '' }}" data-edit-landmark-name="{{ edit_landmark_name }}">
     {% include "_header.html" %}
     <main class="page-shell agent-shell">
       <p class="eyebrow">共创 · 候选地标</p>
       <h1>参与共创</h1>
-      <p class="page-lead">
-        用一句话描述「作品 + 地标」，例如 <em>「《黑神话：悟空》 小西天」</em>或<em>「金庸《射雕英雄传》 华山」</em>。
-        AI 会解析你的输入、联网核实现实资料、生成三段式简介并补全坐标，一键生成候选地标条目。
-        候选条目不会直接公开，需管理员审核发布后才会出现在目录中；发布后账号会自动升级为一级贡献者，可生成个性化行程。提交后可在「我的贡献」查看审核进度与反馈。
-      </p>
-      <form id="intake-form" class="intake-form">
-        <label class="intake-label" for="intake-input">作品与地标</label>
-        <textarea id="intake-input" name="input" rows="3" maxlength="500" required
-          placeholder="例如：《黑神话：悟空》 小西天&#10;也可只写作品名，AI 会选择其最具代表性的现实地标"></textarea>
-        <div class="intake-examples">
-          <span>试试：</span>
-          <button type="button" class="example-chip">《黑神话：悟空》 小西天</button>
-          <button type="button" class="example-chip">《情书》 小樽运河</button>
-          <button type="button" class="example-chip">《狂飙》 江门长堤历史街区</button>
+
+      <section id="intake-start">
+        <p class="page-lead">
+          用一句话描述「作品 + 地标」，例如 <em>「《黑神话：悟空》 小西天」</em>或<em>「金庸《射雕英雄传》 华山」</em>。
+          AI 会解析你的输入、联网核实现实资料、生成三段式简介并补全坐标；随后在<strong>同一页</strong>完善文字、
+          上传或检索相册图片，一次性提交管理员审核。审核通过并发布后，账号会自动升级为一级贡献者，可生成个性化行程。
+        </p>
+        <form id="intake-form" class="intake-form">
+          <label class="intake-label" for="intake-input">作品与地标</label>
+          <textarea id="intake-input" name="input" rows="3" maxlength="500" required
+            placeholder="例如：《黑神话：悟空》 小西天&#10;也可只写作品名，AI 会选择其最具代表性的现实地标"></textarea>
+          <div class="intake-examples">
+            <span>试试：</span>
+            <button type="button" class="example-chip">《黑神话：悟空》 小西天</button>
+            <button type="button" class="example-chip">《情书》 小樽运河</button>
+            <button type="button" class="example-chip">《狂飙》 江门长堤历史街区</button>
+          </div>
+          <button id="intake-submit" class="primary-button" type="submit">AI 分析并生成候选条目</button>
+          <p id="intake-status" class="intake-status" role="status"></p>
+          <p id="intake-error" class="form-error" role="alert"></p>
+        </form>
+        <section id="intake-result" class="intake-result hidden"></section>
+      </section>
+
+      <!-- 第二阶段：完善文字 + 相册，一次性提交审核 -->
+      <section id="review-panel" class="review-panel hidden" aria-label="完善条目并提交审核">
+        <div class="review-head">
+          <h2 id="review-title">完善条目并提交审核</h2>
+          <p id="review-meta" class="review-meta"></p>
         </div>
-        <button id="intake-submit" class="primary-button" type="submit">AI 分析并生成候选条目</button>
-        <p id="intake-status" class="intake-status" role="status"></p>
-        <p id="intake-error" class="form-error" role="alert"></p>
-      </form>
-      <section id="intake-result" class="intake-result hidden"></section>
+
+        <section class="content-editor review-content">
+          <h3 class="review-section-title">文字内容</h3>
+          <form id="review-form" class="content-form">
+            <label>地标名称<input id="review-name" type="text" maxlength="255" required></label>
+            <label>简介<textarea id="review-description" rows="8" maxlength="20000" required></textarea></label>
+            <label>交通信息<input id="review-transit" type="text" maxlength="4000"></label>
+            <label>地标类型（选填，如 古建筑 / 街区 / 自然景观）<input id="review-kind" type="text" maxlength="100"></label>
+          </form>
+        </section>
+
+        <section class="album-workspace" data-album-workspace data-landmark-id="{{ edit_landmark_id or '' }}">
+          <h3 class="review-section-title">相册管理</h3>
+          <p class="page-lead album-hint">
+            上传的图片先进入本页工作区。点击小图可放大查看原图，并填写说明、署名与版权信息。
+            <strong>相册与文字会一起提交审核</strong>，管理员审核通过后才会公开；审核期间不对外展示。
+          </p>
+          <p class="editor-copyright">⚖️ 版权提示：AI 检索的网络图片默认标记「版权待确认」，请在提交前核实授权并填写署名；正式展示即代表确认可用。</p>
+          <div class="editor-toolbar">
+            <label class="upload-button primary-button">+ 上传图片<input data-album-upload type="file" accept="image/jpeg,image/png,image/webp,image/avif" multiple hidden></label>
+            <button data-album-ai type="button" class="ghost-button">AI 找图</button>
+          </div>
+          <p data-album-status class="editor-status" role="status"></p>
+          <p data-album-error class="form-error" role="alert"></p>
+          <div data-album-grid class="album-grid"><p class="editor-loading">正在加载相册工作集……</p></div>
+        </section>
+
+        <div class="review-actions">
+          <label class="review-skip-photos"><input id="review-skip-photos" type="checkbox"> 暂无可用图片，仅提交文字内容（管理员可能要求补充）</label>
+          <div class="review-buttons">
+            <button id="review-submit" class="primary-button" type="button">提交审核</button>
+            <a class="ghost-button" href="/contributions">我的共创记录</a>
+          </div>
+          <p id="review-status" class="intake-status" role="status"></p>
+          <p id="review-error" class="form-error" role="alert"></p>
+        </div>
+      </section>
     </main>
     {% include "_footer.html" %}
+    <script src="/static/js/api-errors.js"></script>
+    <script src="/static/js/lightbox.js"></script>
+    <script src="/static/js/album-workspace.js"></script>
     <script src="/static/js/landmark-agent.js"></script>
   </body>
 </html>

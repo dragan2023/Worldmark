@@ -18,7 +18,7 @@ class _Search:
 
 def test_completion_prefers_the_meituan_price_before_map_or_search():
     class Meituan:
-        def query(self, city, query, *, origin_query):
+        def query(self, city, query, *, origin_query, timeout_seconds=None):
             class Result:
                 content = "| 项目 | 类别 | 价格(元) |\n| 开封府 | 景点 | ¥65 |\n| 灌汤包 | 餐饮 | ¥30 |"
             return Result()
@@ -35,7 +35,7 @@ def test_completion_prefers_the_meituan_price_before_map_or_search():
 
 def test_completion_uses_amap_only_after_the_meituan_price_is_missing():
     class NoPriceMeituan:
-        def query(self, city, query, *, origin_query):
+        def query(self, city, query, *, origin_query, timeout_seconds=None):
             class Result:
                 content = "| 项目 | 类别 | 价格(元) |\n| 开封府 | 景点 | 待确认 |"
             return Result()
@@ -54,7 +54,7 @@ def test_completion_uses_amap_only_after_the_meituan_price_is_missing():
 
 def test_completion_adds_outbound_and_return_transport_when_the_main_plan_omits_it():
     class Meituan:
-        def query(self, city, query, *, origin_query):
+        def query(self, city, query, *, origin_query, timeout_seconds=None):
             class Result:
                 content = "推荐 G123，08:00 出发，票价 ¥120"
             return Result()
@@ -70,7 +70,7 @@ def test_completion_adds_outbound_and_return_transport_when_the_main_plan_omits_
 
 def test_completion_adds_each_night_of_lodging_from_an_independent_query():
     class Meituan:
-        def query(self, city, query, *, origin_query):
+        def query(self, city, query, *, origin_query, timeout_seconds=None):
             class Result:
                 content = "[鼓楼民宿](https://example.test/hotel) ¥188起"
             return Result()
@@ -84,7 +84,7 @@ def test_completion_adds_each_night_of_lodging_from_an_independent_query():
 
 def test_completion_adds_every_intercity_leg_and_keeps_a_train_when_price_is_missing():
     class Meituan:
-        def query(self, city, query, *, origin_query):
+        def query(self, city, query, *, origin_query, timeout_seconds=None):
             class Result:
                 content = "推荐 G123，08:00 出发，票价待确认"
             return Result()
@@ -109,7 +109,7 @@ def test_completion_adds_every_intercity_leg_and_keeps_a_train_when_price_is_mis
 
 def test_completion_queries_lodging_per_city_segment_even_if_the_raw_plan_had_a_hotel():
     class Meituan:
-        def query(self, city, query, *, origin_query):
+        def query(self, city, query, *, origin_query, timeout_seconds=None):
             class Result:
                 content = f"[{city}中心酒店](https://example.test/hotel) ¥188起"
             return Result()
@@ -164,3 +164,61 @@ def test_lodging_parser_never_uses_a_xiaotuan_narrative_as_a_hotel_name():
     )
 
     assert (name, amount) == ("忻州市住宿待确认", None)
+
+
+def test_no_lodging_mode_does_not_query_hotels():
+    """用户选了不安排住宿，就不该再花一次美团调用去问酒店。"""
+    class Meituan:
+        def query(self, *args, **kwargs):
+            raise AssertionError("不应查询酒店")
+
+    request = type("Request", (), {
+        "start_date": __import__("datetime").date(2026, 9, 1),
+        "end_date": __import__("datetime").date(2026, 9, 3),
+        "traveler_count": 2,
+        "lodging_mode": "none",
+    })()
+    plan = StructuredTravelPlan((_item("开封府", "scenic"),), {}, None)
+
+    result = TravelPriceCompletionService(Meituan()).complete_lodging(plan, request, "开封市")
+
+    assert result is plan
+
+
+def test_same_city_with_different_suffix_skips_transport_query():
+    """出发地「石家庄」与目的地「石家庄市」是同一城市，不该产生去程/返程查询。"""
+    class Meituan:
+        def query(self, *args, **kwargs):
+            raise AssertionError("同城不应查询大交通")
+
+    request = type("Request", (), {
+        "start_date": __import__("datetime").date(2026, 9, 1),
+        "end_date": __import__("datetime").date(2026, 9, 2),
+        "origin_city": "石家庄",
+        "return_city": "石家庄",
+    })()
+    plan = StructuredTravelPlan((_item("封龙书院", "scenic"),), {}, None)
+    city_plan = [{"city": "石家庄市", "start_date": request.start_date, "days": 2, "nights": 1}]
+
+    result = TravelPriceCompletionService(Meituan()).complete_transport(
+        plan, request, "石家庄市", city_plan=city_plan
+    )
+
+    assert [item for item in result.items if item.category == "transport"] == []
+
+
+def test_no_lodging_mode_removes_lodging_items_from_the_plan():
+    """主方案里夹带的「入住：xxx」在用户选择不安排住宿时也要清掉。"""
+    request = type("Request", (), {
+        "start_date": __import__("datetime").date(2026, 9, 1),
+        "end_date": __import__("datetime").date(2026, 9, 3),
+        "traveler_count": 2,
+        "lodging_mode": "none",
+    })()
+    hotel = TravelPlanItem(1, "开封市", "20:00", "入住：鼓楼民宿", "打车", "主方案", 188, "lodging")
+    plan = StructuredTravelPlan((_item("开封府", "scenic"), hotel), {}, None)
+
+    result = TravelPriceCompletionService(None).complete_lodging(plan, request, "开封市")
+
+    assert [item.category for item in result.items] == ["scenic"]
+    assert result.budget["breakdown"]["lodging"] == 0

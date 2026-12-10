@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2"><link rel="stylesheet" href="/static/css/itinerary.css">{% if has_map_data and map_tile_url %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endif %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2"><link rel="stylesheet" href="/static/css/itinerary.css?v=5">{% if has_map_data and map_tile_url %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endif %}{% endblock %}
 {% block content %}
     <main class="itinerary-shell">
       <a class="back-link" href="/itineraries">← 返回我的行程</a>
@@ -15,6 +15,17 @@
         {% if itinerary.lodging_reference %}<p>住宿：{{ itinerary.lodging_reference.status }}{% if itinerary.lodging_reference.name %} · {{ itinerary.lodging_reference.name }}{% elif itinerary.lodging_reference.options %} · {{ itinerary.lodging_reference.options|join(' / ') }}{% endif %}</p>{% endif %}
         {% if itinerary.transport_reference %}<p>大交通：{{ itinerary.transport_reference.status }}；班次、余票和票价以出行前实际查询为准。</p>{% for leg in itinerary.transport_reference.legs or [] %}<p class="transport-leg"><strong>{{ leg.label }}</strong> · {{ leg.from }} → {{ leg.to }}（{{ leg.date }}）{% if leg.flight_options %}<br>机票候选：{% for option in leg.flight_options %}{{ option.id }}（{{ option.seat }}）{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}{% if leg.train_options %}<br>火车候选：{% for option in leg.train_options %}{{ option.id }}（{{ option.seat }}）{% if not loop.last %}、{% endif %}{% endfor %}{% endif %}</p>{% endfor %}{% endif %}
       </section>
+      {% set detail_status = (itinerary.budget_summary or {}).get('detail_status') %}
+      {% if detail_status in ('pending', 'failed') %}
+      <div id="detail-status" class="detail-status is-{{ detail_status }}" data-itinerary-id="{{ itinerary.id }}" data-status="{{ detail_status }}" role="status" aria-live="polite">
+        {% if detail_status == 'pending' %}
+        <span class="detail-status-text">价格、大交通与住宿细节正在补全，通常 30–60 秒，完成后页面会自动刷新。</span>
+        {% else %}
+        <span class="detail-status-text">细节补全未完成：{{ (itinerary.budget_summary or {}).get('detail_error') or '上游服务暂不可用' }}</span>
+        <button type="button" class="secondary-button" id="detail-retry">重试补全</button>
+        {% endif %}
+      </div>
+      {% endif %}
       <div class="export-actions"><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/html">导出 HTML</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/docx">导出 DOCX</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/xlsx">导出 XLSX</a></div>
 
       <section class="itinerary-editor" id="itinerary-editor" aria-labelledby="editor-heading">
@@ -42,7 +53,7 @@
         <div class="day-travel-context">
           <p><strong>当日城市：</strong>{{ day.travel_context.city or '待确认' }}</p>
           {% if day.travel_context.lodging and day.travel_context.lodging.mode != 'none' %}<p><strong>住宿锚点：</strong>{% if day.travel_context.lodging.name %}{{ day.travel_context.lodging.name }}{% else %}系统推荐住宿区域{% endif %} · {{ day.travel_context.lodging.note }}</p>{% endif %}
-          {% for leg in day.travel_context.intercity_transport or [] %}<p><strong>{{ leg.label }}大交通：</strong>{{ leg.from }} → {{ leg.to }} · {{ leg.date }}，请从上方候选中确认班次。</p>{% endfor %}
+          {% for leg in day.travel_context.intercity_transport or [] %}<p><strong>{{ leg.label }}大交通：</strong>{{ leg.from }} → {{ leg.to }} · {{ leg.date }}{% if leg.note %} · {{ leg.note }}{% endif %}{% if leg.source_url %} <a href="{{ leg.source_url }}" target="_blank" rel="noopener">参考来源</a>{% endif %}</p>{% endfor %}
         </div>
         {% endif %}
         {% set meituan_items = day.travel_context.meituan_items or [] %}
@@ -62,7 +73,25 @@
           {% endfor %}
         </ol>
         {% endif %}
-        {% set manual_supplements = day.supplemental_items|rejectattr('source', 'equalto', '后台规划服务')|list %}
+        {% set nearby_items = day.supplemental_items|selectattr('type', 'in', ['周边景点', '特色餐饮'])|list %}
+        {% if nearby_items %}
+        <ol class="timeline nearby-timeline" aria-label="周边景点与餐饮推荐">
+          {% for item in nearby_items %}
+          <li class="timeline-item">
+            <div class="timeline-time">{{ item.time_slot }}</div>
+            <div class="timeline-rail"><span class="timeline-dot"></span></div>
+            <article class="timeline-card">
+              <p class="timeline-meta">{{ item.type }}{% if item.source %} · {{ item.source }}{% endif %}</p>
+              <h3>{% if item.source_url %}<a href="{{ item.source_url }}" target="_blank" rel="noopener">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %}</h3>
+              {% if item.address %}<p class="timeline-address">{{ item.address }}</p>{% endif %}
+              <p class="timeline-transit">交通：{{ item.transport or '按当天动线前往' }}</p>
+              <p class="reason">{{ item.note }}{% if item.price_missing %} · 费用与开放情况以现场为准{% endif %}</p>
+            </article>
+          </li>
+          {% endfor %}
+        </ol>
+        {% endif %}
+        {% set manual_supplements = day.supplemental_items|rejectattr('source', 'equalto', '后台规划服务')|rejectattr('source', 'equalto', 'DeepSeek 网页检索')|list %}
         {% if manual_supplements or day.travel_context.confirmed_food_events %}<div class="supplemental-items"><h3>已确认补充安排</h3><ul>{% for item in manual_supplements %}<li><strong>{{ item.time_slot }}{% if item.end_time %}–{{ item.end_time }}{% endif %}</strong> · {% if item.source_url %}<a href="{{ item.source_url }}" target="_blank" rel="noopener">{{ item.name }}</a>{% else %}{{ item.name }}{% endif %} <span>· ¥{{ item.price or 0 }} · {{ item.note }}</span></li>{% endfor %}{% for item in day.travel_context.confirmed_food_events or [] %}<li><strong>{{ item.time_slot }}–{{ item.end_time }}</strong> · 用餐：{{ item.name }} <span>· ¥{{ item.price or 0 }} · {{ item.note }}</span></li>{% endfor %}</ul></div>{% endif %}
         {% if day.stops %}<details class="ip-landmark-reference"{% if not meituan_items %} open{% endif %}><summary>IP 地标参考点位（用于地图与线路校验）</summary><ol class="timeline">
           {% for stop in day.stops|sort(attribute='stop_order') %}
@@ -92,5 +121,6 @@
     <script src="/static/js/itinerary-map.js"></script>
     {% endif %}
     <script src="/static/js/itinerary-editor.js"></script>
+    <script src="/static/js/itinerary-detail.js"></script>
     <script src="/static/js/export-feedback.js"></script>
 {% endblock %}

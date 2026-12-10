@@ -27,7 +27,7 @@ _PROVIDER_CATALOG: dict[str, dict[str, Any]] = {
         "label": "DeepSeek（LLM 大模型）",
         "probe": "llm",
         "apply_url": "https://platform.deepseek.com/api_keys",
-        "hint": "sk- 开头；用于一键入库与 AI 找图的智能检索",
+        "hint": "sk- 开头；用于一键入库、AI 行程与 DeepSeek 自带网页检索（/v1/tools/search）",
     },
     "amap": {
         "label": "高德 Web 服务 Key",

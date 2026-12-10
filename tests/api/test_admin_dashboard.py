@@ -118,8 +118,58 @@ def test_landmark_detail_includes_album_photos(app, db_session, client):
     kinds = [p["kind"] for p in body["photos"]]
     assert kinds == ["published", "upload", "ai"]
     assert body["photos"][0]["url"].startswith("/contributions/landmark-albums/images/")
-    assert body["photos"][1]["kind_label"] == "用户上传"
-    assert body["photos"][2]["kind_label"] == "AI 找图"
+    assert body["photos"][0]["kind_label"] == "已发布"
+    assert body["photos"][1]["kind_label"] == "草稿 · 用户上传"
+    assert body["photos"][2]["kind_label"] == "草稿 · AI 找图"
+    assert body["pending_album"] is None
+
+    app.dependency_overrides.pop(get_current_member, None)
+    app.dependency_overrides.pop(get_album_editor, None)
+
+
+def test_landmark_detail_marks_pending_album_for_review(app, db_session, client):
+    """提交审核的相册在工作台标注「待审核」，审核人看到的就是这次提交的内容。"""
+    from app.api.album import get_album_editor
+
+    class StubEditor:
+        def editor_snapshot(self, landmark_id):
+            return {
+                "published": [
+                    {"kind": "published", "file": "a/b.jpg", "url": "/contributions/landmark-albums/images/a/b.jpg",
+                     "alt": "正式", "caption": None, "credit": None, "license": "CC BY-SA", "source_url": None},
+                ],
+                "staged": [],
+                "pending": {
+                    "count": 2,
+                    "files": ["a/b.jpg", "upload-x.jpg"],
+                    "submitted_at": "2026-11-20T09:30:00+00:00",
+                    "submitted_by": "alice",
+                    "photos": [
+                        {"kind": "published", "kind_label": "沿用已发布", "url": "/contributions/landmark-albums/images/a/b.jpg",
+                         "alt": "正式", "caption": None, "credit": None, "license": "CC BY-SA", "source_url": None},
+                        {"kind": "upload", "kind_label": "用户上传", "url": "/staging/landmark-albums/9/upload-x.jpg",
+                         "alt": "上传", "caption": "山门", "credit": "Alice", "license": "自有版权", "source_url": None},
+                    ],
+                },
+            }
+
+    admin = create_admin(db_session)
+    db_session.commit()
+    app.dependency_overrides[get_current_member] = lambda: CurrentMember(
+        user_id=admin.id, tier=MembershipTier.FREE, role=UserRole.ADMIN
+    )
+    app.dependency_overrides[get_album_editor] = lambda: StubEditor()
+
+    landmark = create_landmark(db_session, published=False, landmark_name="待审相册地标")
+    db_session.commit()
+    body = client.get(f"/api/v1/admin/landmarks/{landmark.id}").json()
+
+    states = [p["review_state"] for p in body["photos"]]
+    assert states == ["published", "pending", "pending"]
+    assert body["photos"][2]["kind_label"] == "待审核 · 用户上传"
+    assert body["photos"][2]["url"].startswith("/staging/landmark-albums/")
+    assert body["pending_album"]["count"] == 2
+    assert body["pending_album"]["submitted_by"] == "alice"
 
     app.dependency_overrides.pop(get_current_member, None)
     app.dependency_overrides.pop(get_album_editor, None)

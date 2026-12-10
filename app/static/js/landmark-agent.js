@@ -1,7 +1,22 @@
-/* 一键入库页交互：提交自然语言输入，渲染 AI 生成的候选地标条目 */
+/* 「参与共创」页交互：
+ *   1) 输入作品+地标 → AI 生成候选条目；
+ *   2) 同页完善文字 + 相册（上传 / AI 找图 / 点小图看原图并填写说明）；
+ *   3) 一次性提交管理员审核。
+ * 支持 ?landmark_id=NN 直接进入第 2 步（编辑既有条目）。
+ */
 (function () {
   "use strict";
 
+  var STEP_LABELS = {
+    parse: "解析输入",
+    research: "联网核实",
+    compose: "生成条目",
+    ground: "解析坐标",
+    persist: "入库"
+  };
+  var STEP_STATUS_LABELS = { ok: "完成", skipped: "跳过", failed: "失败" };
+
+  var startSection = document.getElementById("intake-start");
   var form = document.getElementById("intake-form");
   var input = document.getElementById("intake-input");
   var submitBtn = document.getElementById("intake-submit");
@@ -9,14 +24,24 @@
   var errorEl = document.getElementById("intake-error");
   var resultEl = document.getElementById("intake-result");
 
-  var STEP_LABELS = {
-    parse: "解析输入",
-    research: "联网核实",
-    compose: "生成条目",
-    ground: "解析坐标",
-    persist: "入库",
-  };
-  var STEP_STATUS_LABELS = { ok: "完成", skipped: "跳过", failed: "失败" };
+  var panel = document.getElementById("review-panel");
+  var reviewTitle = document.getElementById("review-title");
+  var reviewMeta = document.getElementById("review-meta");
+  var reviewForm = document.getElementById("review-form");
+  var nameInput = document.getElementById("review-name");
+  var descInput = document.getElementById("review-description");
+  var transitInput = document.getElementById("review-transit");
+  var kindInput = document.getElementById("review-kind");
+  var skipPhotos = document.getElementById("review-skip-photos");
+  var reviewSubmit = document.getElementById("review-submit");
+  var reviewStatus = document.getElementById("review-status");
+  var reviewError = document.getElementById("review-error");
+  var workspaceRoot = document.querySelector("[data-album-workspace]");
+
+  var landmarkId = null;
+  var workspace = null;
+  var submitting = false;
+  var done = false;
 
   function el(tag, className, text) {
     var node = document.createElement(tag);
@@ -25,6 +50,30 @@
     return node;
   }
 
+  function request(method, url, body) {
+    var options = { method: method };
+    if (body !== undefined) {
+      options.headers = { "Content-Type": "application/json" };
+      options.body = JSON.stringify(body);
+    }
+    return fetch(url, options).then(function (response) {
+      return response.json().then(function (data) {
+        if (!response.ok) {
+          var detail = data && data.detail ? data.detail : "请求失败（" + response.status + "）";
+          if (response.status === 401) {
+            window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+          }
+          var error = new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+          error.status = response.status;
+          throw error;
+        }
+        return data;
+      });
+    });
+  }
+
+  /* ---------------- 第一步：AI 生成 ---------------- */
+
   document.querySelectorAll(".example-chip").forEach(function (chip) {
     chip.addEventListener("click", function () {
       input.value = chip.textContent.trim();
@@ -32,58 +81,53 @@
     });
   });
 
-  form.addEventListener("submit", function (event) {
-    event.preventDefault();
-    var text = input.value.trim();
-    if (!text) {
-      errorEl.textContent = "请先输入作品名与地标名。";
-      return;
-    }
-    submitBtn.disabled = true;
-    errorEl.textContent = "";
-    resultEl.classList.add("hidden");
-    resultEl.textContent = "";
-    statusEl.textContent = "AI 正在解析输入、核实资料并生成条目……约需 10-40 秒，请勿关闭页面。";
-    statusEl.classList.add("is-busy");
+  if (form) {
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var text = input.value.trim();
+      if (!text) {
+        errorEl.textContent = "请先输入作品名与地标名。";
+        return;
+      }
+      submitBtn.disabled = true;
+      errorEl.textContent = "";
+      resultEl.classList.add("hidden");
+      resultEl.textContent = "";
+      statusEl.textContent = "AI 正在解析输入、核实资料并生成条目……约需 10-40 秒，请勿关闭页面。";
+      statusEl.classList.add("is-busy");
 
-    fetch("/api/v1/agent/landmarks/intake", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ input: text }),
-    })
-      .then(function (response) {
-        return response.json().then(function (data) {
-          if (!response.ok) {
-            var detail = data && data.detail ? data.detail : "请求失败（" + response.status + "）";
-            throw Object.assign(new Error(typeof detail === "string" ? detail : JSON.stringify(detail)), {
-              status: response.status,
-            });
+      request("POST", "/api/v1/agent/landmarks/intake", { input: text })
+        .then(function (data) {
+          statusEl.textContent = "";
+          statusEl.classList.remove("is-busy");
+          renderResult(data);
+          openReview(data.landmark_id, {
+            title: data.landmark_name,
+            meta: "《" + data.work_title + "》 · " + ipTypeLabel(data.ip_type) + (data.address ? " · " + data.address : ""),
+            name: data.landmark_name,
+            description: data.description,
+            transit: "",
+            kind: ""
+          });
+        })
+        .catch(function (error) {
+          statusEl.textContent = "";
+          statusEl.classList.remove("is-busy");
+          if (error.status === 503) {
+            errorEl.textContent = error.message + " ";
+            var link = el("a", null, "前往个人密钥页");
+            link.href = "/account/api-keys";
+            errorEl.appendChild(link);
+          } else {
+            errorEl.textContent = error.message;
           }
-          return data;
+        })
+        .finally(function () {
+          submitBtn.disabled = false;
+          statusEl.classList.remove("is-busy");
         });
-      })
-      .then(function (data) {
-        statusEl.textContent = "";
-        statusEl.classList.remove("is-busy");
-        renderResult(data);
-      })
-      .catch(function (error) {
-        statusEl.textContent = "";
-        statusEl.classList.remove("is-busy");
-        if (error.status === 503) {
-          errorEl.textContent = error.message + " ";
-          var link = el("a", null, "前往个人密钥页");
-          link.href = "/account/api-keys";
-          errorEl.appendChild(link);
-        } else {
-          errorEl.textContent = error.message;
-        }
-      })
-      .finally(function () {
-        submitBtn.disabled = false;
-        statusEl.classList.remove("is-busy");
-      });
-  });
+    });
+  }
 
   function renderResult(data) {
     resultEl.classList.remove("hidden");
@@ -94,7 +138,7 @@
     titleBox.appendChild(el("h2", null, data.landmark_name));
     titleBox.appendChild(el("p", "result-subtitle", "《" + data.work_title + "》 · " + ipTypeLabel(data.ip_type)));
     head.appendChild(titleBox);
-    head.appendChild(el("span", "badge result-badge seal-stamp", "候选待审核"));
+    head.appendChild(el("span", "badge result-badge seal-stamp", "AI 已生成 · 待提交审核"));
     resultEl.appendChild(head);
 
     var facts = el("dl", "result-facts");
@@ -109,15 +153,17 @@
     addFact(facts, "来源", "");
     resultEl.appendChild(facts);
 
-    var sourceLink = el("a", "result-source", data.source_url);
-    sourceLink.href = data.source_url;
-    sourceLink.target = "_blank";
-    sourceLink.rel = "noopener";
-    resultEl.querySelector(".result-facts").appendChild(sourceLink);
+    if (data.source_url) {
+      var sourceLink = el("a", "result-source", data.source_url);
+      sourceLink.href = data.source_url;
+      sourceLink.target = "_blank";
+      sourceLink.rel = "noopener";
+      resultEl.querySelector(".result-facts").appendChild(sourceLink);
+    }
 
     var descBox = el("div", "result-description");
-    descBox.appendChild(el("h3", null, "三段式简介"));
-    data.description.split("\n").forEach(function (paragraph) {
+    descBox.appendChild(el("h3", null, "AI 生成的三段式简介（可在下方修改）"));
+    String(data.description || "").split("\n").forEach(function (paragraph) {
       if (paragraph.trim()) descBox.appendChild(el("p", null, paragraph.trim()));
     });
     resultEl.appendChild(descBox);
@@ -125,9 +171,7 @@
     if (data.warnings && data.warnings.length) {
       var warnBox = el("div", "result-warnings");
       warnBox.appendChild(el("h3", null, "⚠️ 需要注意"));
-      data.warnings.forEach(function (warning) {
-        warnBox.appendChild(el("p", null, warning));
-      });
+      data.warnings.forEach(function (warning) { warnBox.appendChild(el("p", null, warning)); });
       resultEl.appendChild(warnBox);
     }
 
@@ -135,52 +179,152 @@
     stepsBox.appendChild(el("summary", null, "查看 AI 执行过程"));
     var stepsList = el("ul");
     (data.steps || []).forEach(function (step) {
-      stepsList.appendChild(
-        el(
-          "li",
-          null,
-          (STEP_LABELS[step.name] || step.name) +
-            "：" +
-            (STEP_STATUS_LABELS[step.status] || step.status) +
-            (step.detail ? "（" + step.detail + "）" : "")
-        )
-      );
+      stepsList.appendChild(el("li", null,
+        (STEP_LABELS[step.name] || step.name) + "：" +
+        (STEP_STATUS_LABELS[step.status] || step.status) +
+        (step.detail ? "（" + step.detail + "）" : "")));
     });
     stepsBox.appendChild(stepsList);
     resultEl.appendChild(stepsBox);
-
-    resultEl.appendChild(el("p", "result-review-note", data.review_note || ""));
-
-    var actions = el("div", "result-actions");
-    var detailLink = el("a", "primary-button", "查看地标详情");
-    detailLink.href = data.detail_url;
-    actions.appendChild(detailLink);
-    var albumLink = el("a", "ghost-button result-album-link", "管理相册");
-    albumLink.href = "/landmarks/" + data.landmark_id + "/album/edit";
-    actions.appendChild(albumLink);
-    // 共创闭环：直接进入自己的贡献记录，查看审核状态与反馈
-    var recordsLink = el("a", "ghost-button", "查看我的贡献");
-    recordsLink.href = "/contributions";
-    actions.appendChild(recordsLink);
-    var againBtn = el("button", "ghost-button", "继续录入下一条");
-    againBtn.type = "button";
-    againBtn.addEventListener("click", function () {
-      resultEl.classList.add("hidden");
-      input.value = "";
-      input.focus();
-    });
-    actions.appendChild(againBtn);
-    resultEl.appendChild(actions);
   }
 
   function addFact(dl, label, value) {
-    var dt = el("dt", null, label);
-    var dd = el("dd", null, value);
-    dl.appendChild(dt);
-    dl.appendChild(dd);
+    dl.appendChild(el("dt", null, label));
+    dl.appendChild(el("dd", null, value));
   }
 
   function ipTypeLabel(value) {
     return { literature: "文学", game: "游戏", screen: "影视" }[value] || value;
+  }
+
+  /* ---------------- 第二步：完善文字 + 相册，提交审核 ---------------- */
+
+  function openReview(id, preset) {
+    landmarkId = id;
+    if (startSection) startSection.classList.add("hidden");
+    panel.classList.remove("hidden");
+    reviewTitle.textContent = "完善并提交审核";
+    reviewMeta.textContent = preset.meta || "";
+    nameInput.value = preset.name || "";
+    descInput.value = preset.description || "";
+    transitInput.value = preset.transit || "";
+    kindInput.value = preset.kind || "";
+    if (workspaceRoot) workspaceRoot.dataset.landmarkId = String(id);
+    workspace = window.AlbumWorkspace.create(workspaceRoot, { landmarkId: id });
+    workspace.load().catch(function () { /* 错误已在工作区内展示 */ });
+    scrollToPanel();
+  }
+
+  /** 滚动到审核区，并让开高度不定的固定页头。 */
+  function scrollToPanel() {
+    var header = document.querySelector(".site-header");
+    var offset = (header ? header.getBoundingClientRect().height : 0) + 16;
+    var top = panel.getBoundingClientRect().top + window.scrollY - offset;
+    window.scrollTo({ top: Math.max(top, 0), behavior: "smooth" });
+  }
+
+  function enterEditMode(id) {
+    return request("GET", "/api/v1/landmarks/" + id + "/content")
+      .then(function (data) {
+        openReview(id, {
+          title: data.name,
+          meta: data.published
+            ? "当前状态：已发布 · 修改后需重新审核"
+            : data.verification_status === "rejected"
+              ? "当前状态：已驳回 · 修改后可重新提交"
+              : "当前状态：待审核 · 可继续完善后重新提交",
+          name: data.name,
+          description: data.description,
+          transit: data.transit_text,
+          kind: data.landmark_kind
+        });
+      })
+      .catch(function (error) {
+        if (startSection) {
+          startSection.classList.remove("hidden");
+          errorEl.textContent = "无法编辑该条目：" + error.message;
+        }
+      });
+  }
+
+  function saveContent() {
+    return request("PATCH", "/api/v1/landmarks/" + landmarkId + "/content", {
+      name: nameInput.value.trim(),
+      description: descInput.value.trim(),
+      transit_text: transitInput.value.trim(),
+      landmark_kind: kindInput.value.trim()
+    }).catch(function (error) {
+      // 内容未改动时后端返回 422「没有需要修改的内容」，不算失败
+      if (error.status === 422 && error.message.indexOf("没有需要修改") !== -1) return null;
+      throw error;
+    });
+  }
+
+  if (reviewSubmit) {
+    reviewSubmit.addEventListener("click", function () {
+      if (submitting || done) return;
+      reviewError.textContent = "";
+      reviewStatus.textContent = "";
+      if (!nameInput.value.trim()) {
+        reviewError.textContent = "地标名称不能为空。";
+        return;
+      }
+      if (!descInput.value.trim()) {
+        reviewError.textContent = "简介不能为空。";
+        return;
+      }
+      var wantPhotos = !(skipPhotos && skipPhotos.checked);
+      if (wantPhotos && workspace && workspace.isEmpty()) {
+        reviewError.textContent = "相册还没有图片：请上传或点「AI 找图」；若确实没有可用图片，可勾选下方「仅提交文字内容」。";
+        return;
+      }
+      var count = workspace ? workspace.count() : 0;
+      var message = wantPhotos
+        ? "确认提交审核？文字内容与相册（" + count + " 张）将一起送审，审核通过后才会公开。"
+        : "确认仅提交文字内容？相册暂不提交。";
+      if (!window.confirm(message)) return;
+
+      submitting = true;
+      reviewSubmit.disabled = true;
+      reviewStatus.textContent = "正在保存文字内容……";
+      saveContent()
+        .then(function () {
+          if (!wantPhotos || !workspace) return null;
+          reviewStatus.textContent = "正在提交相册审核……";
+          return workspace.submit();
+        })
+        .then(function (albumResult) {
+          submitting = false;
+          done = true;
+          var lines = ["✓ 已提交审核。"];
+          if (albumResult && albumResult.pending_count) {
+            lines.push("相册 " + albumResult.pending_count + " 张待管理员审核；");
+          }
+          lines.push("审核通过后条目与相册才会公开，可在「我的共创记录」查看进度与反馈。");
+          reviewStatus.textContent = lines.join("");
+          reviewSubmit.textContent = "已提交审核";
+          if (skipPhotos) skipPhotos.disabled = true;
+          nameInput.readOnly = true;
+          descInput.readOnly = true;
+          transitInput.readOnly = true;
+          kindInput.readOnly = true;
+        })
+        .catch(function (error) {
+          submitting = false;
+          reviewSubmit.disabled = false;
+          reviewStatus.textContent = "";
+          reviewError.textContent = "提交失败：" + error.message;
+        });
+    });
+  }
+
+  if (reviewForm) {
+    reviewForm.addEventListener("submit", function (event) { event.preventDefault(); });
+  }
+
+  /* ---------------- 启动 ---------------- */
+  var editId = document.body.dataset.editLandmarkId;
+  if (editId) {
+    enterEditMode(editId);
   }
 })();

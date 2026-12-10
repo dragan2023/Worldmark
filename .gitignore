@@ -32,3 +32,6 @@ uploads/
 
 # DSH 本地会话/项目记忆（不入库）
 .dsh-project-memory/
+
+# 本地安装的美团酒旅 Skill（含独立 npm 缓存，不入库）
+.vendor/

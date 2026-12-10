@@ -97,10 +97,13 @@ def _guard_edit(db: Session, member: CurrentMember, landmark_id: int) -> bool:
     return is_admin
 
 
-def _trigger_rereview(db: Session, member: CurrentMember, landmark_id: int) -> None:
-    """贡献者修改相册后进入重新审核：只撤回该地标，不影响同作品其他条目。"""
+def _actor_name(db: Session, member: CurrentMember) -> str:
     user = db.get(User, member.user_id) if member.user_id else None
-    actor = user.username if user is not None else f"user:{member.user_id}"
+    return user.username if user is not None else f"user:{member.user_id}"
+
+
+def _trigger_rereview(db: Session, landmark_id: int, actor: str) -> None:
+    """贡献者修改相册后进入重新审核：只撤回该地标，不影响同作品其他条目。"""
     LandmarkReviewService(db).request_rereview(
         landmark_id, actor=actor, reason="贡献者更新地标相册，进入重新审核。"
     )
@@ -196,12 +199,19 @@ def submit_album(
     editor: LandmarkAlbumEditorService = Depends(get_album_editor),
     db: Session = Depends(get_db),
 ) -> dict:
+    """提交相册审核。
+
+    贡献者提交只生成「待审核提案」：相册在管理员审核通过前不会对外展示。
+    管理员提交视为审核通过，直接落库生效。
+    """
     is_admin = _guard_edit(db, member, landmark_id)
+    actor = _actor_name(db, member)
     try:
         result = editor.submit(
             landmark_id,
             [item.model_dump() for item in payload.photos],
             expected_revision=payload.expected_revision,
+            submitted_by=actor,
         )
     except (LandmarkAlbumNotFound, StagingNotFoundError) as exc:
         raise _not_found(exc) from exc
@@ -209,7 +219,34 @@ def submit_album(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except AlbumEditorError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    if not is_admin:
-        _trigger_rereview(db, member, landmark_id)
-        result["review_note"] = "相册已更新并进入重新审核，重新审核通过前该地标将暂时下架。"
+
+    if is_admin:
+        try:
+            applied = editor.apply_pending(landmark_id)
+        except (AlbumEditorError, OSError) as exc:
+            raise HTTPException(status_code=422, detail=f"相册落库失败：{exc}") from exc
+        if applied is not None:
+            return {**applied, "note": "管理员提交，相册已即时生效。"}
+        return result
+
+    _trigger_rereview(db, landmark_id, actor)
+    result["review_note"] = (
+        "相册已提交审核，管理员审核通过后才会对外展示；审核期间该地标暂时下架。"
+    )
     return result
+
+
+@router.delete("/{landmark_id}/album/pending")
+def withdraw_pending_album(
+    landmark_id: int,
+    member: CurrentMember = Depends(require_member),
+    editor: LandmarkAlbumEditorService = Depends(get_album_editor),
+    db: Session = Depends(get_db),
+) -> dict:
+    """贡献者撤销尚未审核的相册提案；暂存图片保留，可修改后重新提交。"""
+    _guard_edit(db, member, landmark_id)
+    try:
+        removed = editor.discard_pending(landmark_id)
+    except AlbumEditorError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"withdrawn": removed}

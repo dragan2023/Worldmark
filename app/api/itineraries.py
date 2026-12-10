@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
@@ -16,6 +16,7 @@ from app.schemas.itinerary import (
     ItineraryUpdateRequest,
 )
 from app.core.config import get_settings
+from app.services.itinerary_detail_worker import refresh_details
 from app.services.itinerary_exports import ItineraryExportService
 from app.services.itinerary_planner import (
     EnhancementUnavailable,
@@ -165,6 +166,7 @@ def create_itinerary(
 @router.post("/finalize", response_model=ItineraryResponse, dependencies=[Depends(require_role(UserRole.LEVEL1))])
 def finalize_itinerary(
     payload: ItineraryCreateRequest,
+    background_tasks: BackgroundTasks,
     member: CurrentMember = Depends(require_role(UserRole.LEVEL1)),
     db: Session = Depends(get_db),
 ) -> ItineraryResponse:
@@ -183,7 +185,26 @@ def finalize_itinerary(
         ) from exc
     except ItineraryValidationError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if (itinerary.budget_summary or {}).get("detail_status") == "pending":
+        # 先返回行程，价格/大交通/住宿在后台补全，页面轮询状态后自动刷新
+        background_tasks.add_task(refresh_details, _user_id(member), itinerary.id)
     return _response(itinerary)
+
+
+@router.get("/{itinerary_id}/detail-status")
+def itinerary_detail_status(
+    itinerary_id: int,
+    member: CurrentMember = Depends(require_role(UserRole.LEVEL1)),
+    db: Session = Depends(get_db),
+) -> dict:
+    """补全进度：pending / done / failed（页面据此决定是否刷新）。"""
+    itinerary = _planner(db, member).get_owned(_user_id(member), itinerary_id)
+    summary = itinerary.budget_summary or {}
+    return {
+        "detail_status": summary.get("detail_status") or "done",
+        "detail_error": summary.get("detail_error"),
+        "version": itinerary.version,
+    }
 
 
 @router.post("/{itinerary_id}/reprocess-meituan", response_model=ItineraryResponse, dependencies=[Depends(require_role(UserRole.LEVEL1))])

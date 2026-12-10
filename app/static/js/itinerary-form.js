@@ -8,6 +8,7 @@
   const summary = document.querySelector('#selected-landmarks');
   const enhancement = document.querySelector('#use-enhancement');
   const button = document.querySelector('#preview-button');
+  const fallbackButton = document.querySelector('#fallback-button');
   const pageInfo = document.querySelector('#landmark-page-info');
   const prevButton = document.querySelector('#landmark-prev');
   const nextButton = document.querySelector('#landmark-next');
@@ -147,8 +148,10 @@
 
     const enhanced = Boolean(enhancement && enhancement.checked);
     const endpoint = enhanced ? '/api/v1/itineraries/finalize' : '/api/v1/itineraries';
+    let hasFallbackHint = false;
     submitting = true;
     button.disabled = true;
+    if (fallbackButton) fallbackButton.classList.add('hidden');
     button.textContent = enhanced ? '正在调用外部服务增强行程（可能需要 1–2 分钟）…' : '正在生成基础行程…';
     try {
       const response = await fetch(endpoint, {
@@ -158,18 +161,32 @@
       if (!response.ok) {
         const detail = body && body.detail;
         if (detail && typeof detail === 'object' && detail.fallback) {
-          throw new Error(`${detail.message || '外部增强不可用'}。${detail.fallback}`);
+          hasFallbackHint = true;
+          // 服务端 message 可能自带句号与降级建议，重复时只保留一份
+          const message = String(detail.message || '外部增强不可用').trim().replace(/[。.!！]\s*$/, '');
+          const hint = message.indexOf('基础规划') === -1 ? detail.fallback : '';
+          throw new Error(hint ? `${message}。${hint}` : message);
         }
         throw new Error(parseError(body) || `生成失败（${response.status}）`);
       }
       location.assign(`/itineraries/${body.id}`);
     } catch (exception) {
-      error.textContent = enhanced
+      error.textContent = enhanced && !hasFallbackHint
         ? `${exception.message} 可取消「外部行程增强」改用基础规划。`
         : exception.message;
       submitting = false;
       button.disabled = false;
       button.textContent = '生成标准行程';
+      // 外部增强失败时给一条一键降级路径，避免用户卡在同一处反复重试
+      if (fallbackButton) fallbackButton.classList.toggle('hidden', !enhanced);
     }
   });
+
+  if (fallbackButton) {
+    fallbackButton.addEventListener('click', () => {
+      if (enhancement) enhancement.checked = false;
+      fallbackButton.classList.add('hidden');
+      form.requestSubmit();
+    });
+  }
 })();

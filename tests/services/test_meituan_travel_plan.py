@@ -23,7 +23,7 @@ def test_official_plan_is_a_single_complete_query_with_ip_constraints():
         def __init__(self):
             self.calls = []
 
-        def query(self, city, query, *, origin_query):
+        def query(self, city, query, *, origin_query, timeout_seconds=None):
             self.calls.append((city, query, origin_query))
             return MeituanTravelResult(
                 """| 日期 | 城市 | 时间 | 游玩地点/项目 | 交通 | 重点内容 | 费用估算(元) |
@@ -62,7 +62,7 @@ def test_incomplete_plan_is_retried_once_with_a_targeted_repair_request():
         def __init__(self):
             self.calls = []
 
-        def query(self, city, query, *, origin_query):
+        def query(self, city, query, *, origin_query, timeout_seconds=None):
             self.calls.append(query)
             content = "先告诉我预算" if len(self.calls) == 1 else """| 日期 | 城市 | 时间 | 游玩地点/项目 | 交通 | 重点内容 | 费用估算(元) |
 | --- | --- | --- | --- | --- | --- | --- |

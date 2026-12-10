@@ -36,18 +36,47 @@
 .landmark-summary h2:before{content:"❖";color:var(--indigo);font-size:12px;margin-right:8px}
 .landmark-summary p{margin:4px 0 0;font-size:12.5px;color:var(--muted)}
 .landmark-summary>div{flex:1;min-width:220px}
-.landmark-summary button{
+/* 只作用于「选择地标」按钮：芯片里的 × 也在这个区块内，若用后代选择器
+   会把 20px 圆形按钮撑成带 padding 的胶囊。 */
+.landmark-summary>button{
   flex:0 0 auto;font-family:var(--serif);font-weight:700;font-size:13px;letter-spacing:.14em;
   color:var(--indigo);border:1.5px solid var(--indigo);border-radius:8px;padding:9px 20px;
   background:var(--paper2);transition:.2s;
 }
-.landmark-summary button:hover{color:var(--paper2);background:var(--indigo)}
+.landmark-summary>button:hover{color:var(--paper2);background:var(--indigo)}
+/* 芯片删除按钮：固定 20px 圆形，不继承上面的按钮外观 */
+.landmark-summary .chip-remove{
+  width:20px;height:20px;min-height:0;padding:0;border-radius:50%;
+  border:1px solid rgba(38,34,28,.3);background:transparent;
+  font-family:var(--sans);font-size:13px;font-weight:400;letter-spacing:0;
+  display:inline-grid;place-items:center;line-height:1;color:inherit;
+}
+.landmark-summary .chip-remove:hover{background:var(--cinnabar);border-color:var(--cinnabar);color:var(--paper2)}
 .choice-field{border:1.5px dashed var(--line2);border-radius:10px;padding:14px 18px 16px;margin:0}
 .choice-field legend{font-family:var(--serif);font-weight:700;font-size:12.5px;letter-spacing:.14em;color:var(--ink2);padding:0 8px}
-.choice-row{display:flex;flex-wrap:wrap;gap:9px 20px;margin-top:6px}
-.choice-row label{display:inline-flex;align-items:center;gap:7px;font-size:13px;flex-direction:row}
+/* 复选框与文字同一行左对齐：继承自 .itinerary-form label 的 column 布局会
+   把 checkbox 拉成整行宽（视觉上跑到中间），这里显式覆盖。 */
+.choice-field>label{
+  display:flex;flex-direction:row;align-items:center;gap:9px;
+  font-size:13.5px;line-height:1.5;margin:0 0 10px;cursor:pointer;
+}
+.choice-field>label:last-of-type{margin-bottom:0}
+.choice-field input[type="checkbox"],
+.choice-row input[type="checkbox"]{
+  flex:0 0 auto;width:16px;height:16px;margin:0;accent-color:var(--cinnabar);cursor:pointer;
+}
+.choice-row{display:flex;flex-wrap:wrap;gap:9px 20px;margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
+.choice-row label{display:inline-flex;align-items:center;gap:7px;font-size:13px;flex-direction:row;cursor:pointer}
 .itinerary-form textarea{min-height:88px;resize:vertical}
 .itinerary-form .primary-button{grid-column:1/-1;justify-self:start;margin-top:4px}
+.itinerary-form #fallback-button{
+  grid-column:1/-1;justify-self:start;margin-top:-2px;
+  font-family:var(--serif);font-weight:700;font-size:13px;letter-spacing:.1em;
+  color:var(--indigo);border:1.5px solid var(--indigo);border-radius:8px;
+  padding:9px 18px;background:var(--paper2);transition:.2s;min-height:var(--control-height);
+}
+.itinerary-form #fallback-button:hover{color:var(--paper2);background:var(--indigo)}
+.itinerary-form #fallback-button.hidden{display:none}
 .form-error{grid-column:1/-1;margin:0;font-size:12.5px;color:var(--cinnabar);letter-spacing:.04em}
 
 /* ---------- 选点弹窗 ---------- */
@@ -201,3 +230,20 @@
 @media(max-width:760px){
   .editor-stop{grid-template-columns:1fr;align-items:stretch}
 }
+
+/* 周边景点与餐饮（检索来源，非 IP 地标） */
+.nearby-timeline .timeline-dot{background:var(--gold)}
+.nearby-timeline .timeline-meta{color:var(--gold-ink)}
+.nearby-timeline .timeline-card h3{font-size:15px}
+.nearby-timeline .timeline-card h3 a{text-decoration:none;border-bottom:1px dashed var(--gold)}
+
+/* 后台补全状态条 */
+.detail-status{
+  display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  margin:14px 0 4px;padding:10px 14px;border-radius:8px;font-size:13px;
+  border:1px dashed rgba(51,86,91,.45);background:rgba(51,86,91,.06);color:var(--ink2);
+}
+.detail-status.is-pending .detail-status-text:before{content:"⏳ "}
+.detail-status.is-failed{border-color:rgba(181,56,42,.5);background:rgba(181,56,42,.06);color:var(--cinnabar)}
+.detail-status.is-failed .detail-status-text:before{content:"⚠ "}
+.detail-status button{min-height:34px;padding:6px 14px;font-size:12.5px}

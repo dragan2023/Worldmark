@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="/static/css/itinerary.css">{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/itinerary.css?v=5">{% endblock %}
 {% block content %}
     <main class="itinerary-shell">
       <a class="back-link" href="/itineraries">← 返回我的行程</a>
@@ -37,6 +37,7 @@
         <input name="lodging_mode" type="hidden" value="none">
         <button id="preview-button" class="primary-button" type="submit">生成标准行程</button>
         <p id="form-error" class="form-error" role="alert" aria-live="assertive"></p>
+        <button id="fallback-button" class="secondary-button hidden" type="button">取消外部增强，改用基础规划生成</button>
       </form>
       <script type="application/json" id="preselect-landmark">{{ preselect | tojson }}</script>
     </main>
@@ -49,4 +50,4 @@
       <div class="dialog-actions"><button id="confirm-landmarks" class="primary-button" type="button">确认选择</button></div>
     </dialog>
 {% endblock %}
-{% block scripts %}<script src="/static/js/api-errors.js"></script><script src="/static/js/itinerary-form.js?v=2"></script>{% endblock %}
+{% block scripts %}<script src="/static/js/api-errors.js"></script><script src="/static/js/itinerary-form.js?v=3"></script>{% endblock %}

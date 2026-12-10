@@ -1,4 +1,4 @@
-"""地标相册编辑服务：暂存区（用户上传 + AI 下载）与提交落库。
+"""地标相册编辑服务：暂存区（用户上传 + AI 下载）、待审核提案与审核通过后的落库。
 
 数据流：
 
@@ -6,11 +6,14 @@
    通过 `/staging/landmark-albums` 静态目录预览；此阶段不入正式相册；
 2. 编辑器把「已发布照片 + 暂存照片」合并为工作集，用户可点 X 剔除、
    点小图放大并编辑 alt/caption/credit/license/source_url；
-3. 提交时：暂存文件移入正式相册目录、被移除的已发布照片移入回收站
-   `_trash/`，随后原子化重写 manifest.json 中该地标的相册条目。
+3. 提交（`submit`）只写「待审核提案」`_pending.json`：记录完整工作集与元数据，
+   **不移动文件、不写 manifest**，因此相册在管理员审核通过前不会对外展示；
+4. 管理员审核通过（`apply_pending`）才把暂存文件移入正式相册目录、被移除的
+   已发布照片移入回收站 `_trash/`，并原子化重写 manifest.json 中该地标的相册条目；
+   审核驳回（`discard_pending`）只撤销提案，暂存文件保留，贡献者可修改后重提。
 
 版权口径：AI 下载的图片默认标记「网络检索图片，版权待确认」，用户上传默认
-「用户自传，自行确认版权」；提交后才会对外展示，展示即代表维护者确认可用。
+「用户自传，自行确认版权」；只有审核通过后才会对外展示。
 """
 
 from __future__ import annotations
@@ -46,6 +49,9 @@ from app.services.landmark_albums import (
 STAGING_ROOT = "uploads/landmark_albums"
 STAGING_PUBLIC_PREFIX = "/staging/landmark-albums"
 TRASH_DIR_NAME = "_trash"
+# 待审核提案：与暂存图片同目录，记录「提交审核时」的完整工作集。
+PENDING_FILE_NAME = "_pending.json"
+PENDING_SOURCE_LABELS = {"upload": "用户上传", "ai": "AI 找图", "published": "沿用已发布"}
 
 ALLOWED_IMAGE_MIMES = {"image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "image/avif": ".avif"}
 # Pillow 解码后的真实格式 → 规范后缀；用于拒绝「声明 image/png 实为其他内容」的伪 MIME。
@@ -81,6 +87,23 @@ def album_revision(entries: list[dict] | None) -> str:
     ]
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+
+
+def pending_path(project_root, landmark_id: int):
+    """待审核提案文件路径（只依赖项目根与地标主键）。"""
+    return Path(project_root) / STAGING_ROOT / str(landmark_id) / PENDING_FILE_NAME
+
+
+def read_pending(project_root, landmark_id: int) -> dict | None:
+    """读取待审核提案；文件缺失或损坏都按「没有提案」处理。"""
+    path = pending_path(project_root, landmark_id)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("photos"), list):
+        return None
+    return data
 
 
 @dataclass(frozen=True)
@@ -455,6 +478,17 @@ class LandmarkAlbumEditorService:
             if legacy_entries:
                 legacy_key = legacy
                 entries = legacy_entries
+        proposal = self.pending(landmark_id)
+        pending_photos = self.pending_photos(landmark_id) if proposal is not None else ()
+        pending = None
+        if proposal is not None:
+            pending = {
+                "count": len(pending_photos),
+                "files": [str(item) for item in proposal.get("files") or []],
+                "submitted_at": proposal.get("submitted_at"),
+                "submitted_by": proposal.get("submitted_by"),
+                "photos": list(pending_photos),
+            }
         return {
             "landmark": {
                 "id": landmark.id,
@@ -468,6 +502,7 @@ class LandmarkAlbumEditorService:
             "revision": album_revision(entries),
             "published": entries,
             "staged": [photo.__dict__ | {"kind": photo.kind} for photo in self.list_staged(landmark_id)],
+            "pending": pending,
         }
 
     def _published_entries(self, key: str) -> list[dict]:
@@ -494,8 +529,140 @@ class LandmarkAlbumEditorService:
             )
         return published
 
-    def submit(self, landmark_id: int, photos: list[dict], expected_revision: str | None = None) -> dict:
-        """把编辑器工作集落库。
+    # ---------- 待审核提案 ----------
+
+    def _current_published(self, landmark: Landmark, key: str) -> list[dict]:
+        """当前公开相册条目：新键优先，旧键仅在迁移完成前作为兼容读取。"""
+        entries = self._published_entries(key)
+        if entries:
+            return entries
+        legacy = legacy_album_key(landmark.ip_work.ip_type, landmark.name)
+        return self._published_entries(legacy)
+
+    def pending(self, landmark_id: int) -> dict | None:
+        return read_pending(self._project_root, landmark_id)
+
+    def pending_photos(self, landmark_id: int) -> tuple[dict, ...]:
+        """待审核提案里的照片（URL 已按来源解析：正式图 / 暂存图）。"""
+        proposal = self.pending(landmark_id)
+        if proposal is None:
+            return ()
+        staging_dir = self._staging_root / str(landmark_id)
+        photos: list[dict] = []
+        for entry in proposal.get("photos") or []:
+            if not isinstance(entry, dict):
+                continue
+            kind = str(entry.get("kind") or "upload")
+            file = str(entry.get("file") or "")
+            if kind == "published":
+                url = f"{ALBUM_PUBLIC_PREFIX}/{file}"
+            else:
+                if not file or not (staging_dir / file).is_file():
+                    continue  # 暂存文件已被删除，不再展示给审核人
+                url = f"{STAGING_PUBLIC_PREFIX}/{landmark_id}/{file}"
+            photos.append(
+                {
+                    "kind": kind,
+                    "kind_label": PENDING_SOURCE_LABELS.get(kind, kind),
+                    "review_state": "pending",
+                    "file": file,
+                    "url": url,
+                    "alt": str(entry.get("alt") or ""),
+                    "caption": entry.get("caption"),
+                    "credit": entry.get("credit"),
+                    "license": entry.get("license") or "",
+                    "source_url": entry.get("source_url"),
+                }
+            )
+        return tuple(photos)
+
+    def discard_pending(self, landmark_id: int) -> bool:
+        """撤销待审核提案；暂存文件保留，贡献者可继续修改后重新提交。"""
+        path = pending_path(self._project_root, landmark_id)
+        if not path.exists():
+            return False
+        try:
+            path.unlink()
+        except OSError as exc:
+            raise AlbumEditorError("撤销待审核相册失败，请稍后重试。") from exc
+        return True
+
+    def submit(
+        self,
+        landmark_id: int,
+        photos: list[dict],
+        expected_revision: str | None = None,
+        submitted_by: str | None = None,
+    ) -> dict:
+        """提交相册审核：只写待审核提案，不移动文件、不写 manifest。
+
+        公开相册因此在管理员审核通过前保持不变，杜绝「贡献者自助上传即上线」。
+        """
+        landmark = self._get_landmark(landmark_id)
+        if landmark is None:
+            raise LandmarkAlbumNotFound("地标不存在。")
+        if not photos:
+            raise AlbumEditorError("相册为空：至少保留或上传一张图片。")
+
+        key = build_album_key(landmark.id)
+        _, kept_published, previous_files = self._prepare_entries(landmark, photos, key)
+        current_revision = album_revision(self._current_published(landmark, key))
+        if expected_revision and expected_revision != current_revision:
+            raise AlbumConflictError("相册已被其他会话更新，请刷新后重新比较你的改动。")
+
+        normalized = [
+            {
+                "kind": str(item.get("kind") or ""),
+                "file": str(item.get("file") or ""),
+                **self._metadata(item),
+            }
+            for item in photos
+        ]
+        proposal = {
+            "photos": normalized,
+            "submitted_at": datetime.now(UTC).isoformat(),
+            "submitted_by": (submitted_by or "").strip() or None,
+            "base_revision": current_revision,
+            "files": [item["file"] for item in normalized],
+        }
+        path = pending_path(self._project_root, landmark.id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # 同一地标的并发提案串行写入：Windows 上同时 os.replace 同一目标会 PermissionError
+        lock = FileLock(str(path.parent / ".pending.lock"), timeout=5)
+        try:
+            lock.acquire()
+        except Timeout as exc:
+            raise AlbumEditorError("相册正在提交，请稍后重试。") from exc
+        try:
+            tmp = path.with_name(f"{PENDING_FILE_NAME}.{uuid.uuid4().hex[:8]}.tmp")
+            tmp.write_text(json.dumps(proposal, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            os.replace(tmp, path)
+        finally:
+            lock.release()
+        return {
+            "status": "pending_review",
+            "album_key": key,
+            "pending_count": len(normalized),
+            "published_count": len(previous_files),
+            "added_count": sum(1 for item in normalized if item["kind"] != "published"),
+            "removed_count": len(previous_files - kept_published),
+            "revision": current_revision,
+            "submitted_at": proposal["submitted_at"],
+        }
+
+    def apply_pending(self, landmark_id: int) -> dict | None:
+        """管理员审核通过：把待审核提案真正落库。无提案时返回 None。"""
+        proposal = self.pending(landmark_id)
+        if proposal is None:
+            return None
+        result = self._publish(landmark_id, list(proposal.get("photos") or []))
+        self.discard_pending(landmark_id)
+        return {**result, "status": "published", "pending_count": 0}
+
+    # ---------- 审核通过后的落库 ----------
+
+    def _publish(self, landmark_id: int, photos: list[dict], expected_revision: str | None = None) -> dict:
+        """把工作集落库（仅供审核通过路径调用）。
 
         顺序：校验全部输入 → 取跨进程锁 → 校验相册版本（旧会话 409）→ 逐个移动
         暂存文件到正式目录 → 原子写 manifest → 成功后把被移除的旧图移入回收站。
