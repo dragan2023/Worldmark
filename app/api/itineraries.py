@@ -1,5 +1,9 @@
+import json
+import queue
+import threading
+
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.auth import CurrentMember, require_role
@@ -148,6 +152,94 @@ def _stop_response(stop) -> ItineraryStopResponse:
 
 def _planner(db: Session, member: CurrentMember) -> ItineraryPlannerService:
     return ItineraryPlannerService(db, KeyResolutionService(db).effective_settings(member, get_settings()))
+
+
+def _sse_event(event: str, data: dict[str, object]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+def _stream_itinerary_action(action) -> StreamingResponse:
+    events: queue.Queue[tuple[str, dict[str, object]] | None] = queue.Queue()
+
+    def emit(stage: str, message: str) -> None:
+        events.put(("progress", {"stage": stage, "message": message}))
+
+    def worker() -> None:
+        try:
+            response_model = action(emit)
+            events.put(("result", response_model.model_dump(mode="json")))
+        except EnhancementUnavailable as exc:
+            events.put(
+                (
+                    "error",
+                    {
+                        "status_code": 422,
+                        "detail": {
+                            "code": "enhancement_unavailable",
+                            "reason": exc.reason,
+                            "message": str(exc),
+                            "config_url": exc.config_url,
+                            "fallback": "取消「外部行程增强」即可使用基础规划生成行程。",
+                        },
+                    },
+                )
+            )
+        except ItineraryValidationError as exc:
+            events.put(("error", {"status_code": 422, "detail": str(exc)}))
+        except Exception as exc:
+            events.put(("error", {"status_code": 500, "detail": f"行程生成失败：{exc}"}))
+        finally:
+            events.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def generate():
+        while True:
+            item = events.get()
+            if item is None:
+                break
+            event_name, data = item
+            yield _sse_event(event_name, data)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@router.post("/stream", dependencies=[Depends(require_role(UserRole.LEVEL1))])
+def create_itinerary_stream(
+    payload: ItineraryCreateRequest,
+    member: CurrentMember = Depends(require_role(UserRole.LEVEL1)),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """SSE 流式推送基础行程生成的阶段进度与最终结果。"""
+    planner = _planner(db, member)
+    user_id = _user_id(member)
+    return _stream_itinerary_action(
+        lambda emit: _response(planner.create(user_id, payload, on_progress=emit))
+    )
+
+
+@router.post("/finalize/stream", dependencies=[Depends(require_role(UserRole.LEVEL1))])
+def finalize_itinerary_stream(
+    payload: ItineraryCreateRequest,
+    background_tasks: BackgroundTasks,
+    member: CurrentMember = Depends(require_role(UserRole.LEVEL1)),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """SSE 流式推送外部增强行程的阶段进度与最终结果。"""
+    planner = _planner(db, member)
+    user_id = _user_id(member)
+
+    def run(emit):
+        itinerary = planner.finalize(user_id, payload, on_progress=emit)
+        if (itinerary.budget_summary or {}).get("detail_status") == "pending":
+            background_tasks.add_task(refresh_details, user_id, itinerary.id)
+        return _response(itinerary)
+
+    return _stream_itinerary_action(run)
 
 
 @router.post("", response_model=ItineraryResponse, dependencies=[Depends(require_role(UserRole.LEVEL1))])

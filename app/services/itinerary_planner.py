@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from dataclasses import replace
 import logging
@@ -86,6 +87,9 @@ class ItineraryPlannerService:
         return DeepSeekItineraryGenerator(client)
 
     def _build_optimizer(self) -> RouteOptimizer:
+        provider = (self._settings.route_optimizer_provider or "auto").strip().lower()
+        if provider == "haversine":
+            return RouteOptimizer(None)
         key = self._settings.amap_web_service_api_key.get_secret_value() if self._settings.amap_web_service_api_key else None
         if key:
             return RouteOptimizer(AmapWebService(key))
@@ -503,7 +507,19 @@ class ItineraryPlannerService:
         tail = f"同区域补充{extra_names}。" if extra_names else ""
         return f"{where}：{landmark_names}。{tail}已按区域就近安排，减少往返。"
 
-    def create(self, user_id: int, request: ItineraryCreateRequest, *, complete_details: bool = True) -> Itinerary:
+    def create(
+        self,
+        user_id: int,
+        request: ItineraryCreateRequest,
+        *,
+        complete_details: bool = True,
+        on_progress: Callable[[str, str], None] | None = None,
+    ) -> Itinerary:
+        def emit(stage: str, message: str) -> None:
+            if on_progress is not None:
+                on_progress(stage, message)
+
+        emit("prepare", "正在校验日期并筛选已发布 IP 地标…")
         day_count = (request.end_date - request.start_date).days + 1
         candidates = self._load_candidates(request)
         if not candidates:
@@ -584,7 +600,10 @@ class ItineraryPlannerService:
             else:
                 generator_version = self._confirmed_generator.version
         else:
+            if request.auto_fill_nearby:
+                emit("nearby", "正在联网检索周边景点与餐饮参考…")
             nearby_by_city = self._collect_nearby_pois(request, city_plan, candidates)
+            emit("generate", "正在调用 AI 规划每日主题与地标排期…")
             planned_days, generator_version = self._generate_with_fallback(
                 candidates,
                 request.must_visit_landmark_ids,
@@ -598,6 +617,7 @@ class ItineraryPlannerService:
                 planned_days, candidates, nearby_by_city
             )
             lodging_coordinate = self._lodging_coordinate(request, destination_city)
+            emit("transport", "正在整理跨城大交通与住宿参考…")
             transport_legs = self._base_transport_legs(request, city_plan)
             travel_context_by_day = self._base_day_contexts(
                 request, planned_days, candidates, destination_city, transport_legs
@@ -609,8 +629,10 @@ class ItineraryPlannerService:
                 "legs": [leg.as_dict() for leg in transport_legs],
             }
             budget_summary = {"budget_amount": request.budget_amount, "estimated_amount": None, "status": "未写入未确认的动态价格", "breakdown": {}}
+        emit("optimize", "正在优化每日动线并计算站间通勤时间…")
         planned_days = self._optimize_routes(planned_days, candidates, lodging_coordinate)
         self._validator.validate_days(planned_days, candidate_ids, day_count)
+        emit("save", "正在保存行程方案…")
         itinerary = Itinerary(
             user_id=user_id,
             ip_work_id=candidates[0].ip_work_id if len({item.ip_work_id for item in candidates}) == 1 else None,
@@ -697,8 +719,11 @@ class ItineraryPlannerService:
         request: ItineraryCreateRequest,
         *,
         defer_details: bool = True,
+        on_progress: Callable[[str, str], None] | None = None,
     ) -> Itinerary:
         """外部增强路径：保留供应商内容在后台，只持久化标准化后的行程。"""
+        if on_progress is not None:
+            on_progress("enhance", "正在调用外部酒旅服务生成增强方案…")
         started = datetime.now(UTC)
         preview = self.preview_choices(request)
         logger.info("itinerary stage=preview duration_ms=%d", int((datetime.now(UTC) - started).total_seconds() * 1000))
@@ -721,7 +746,12 @@ class ItineraryPlannerService:
                 "landmark_costs": [],
             }
         )
-        itinerary = self.create(user_id, final_request, complete_details=not defer_details)
+        itinerary = self.create(
+            user_id,
+            final_request,
+            complete_details=not defer_details,
+            on_progress=on_progress,
+        )
         logger.info(
             "itinerary stage=finalize total_ms=%d",
             int((datetime.now(UTC) - started).total_seconds() * 1000),

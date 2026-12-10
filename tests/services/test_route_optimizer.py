@@ -71,3 +71,31 @@ def test_haversine_meters_sanity():
     shanghai = (31.2304, 121.4737)
     distance = haversine_meters(beijing, shanghai)
     assert 1_000_000 < distance < 1_200_000
+
+
+def test_reassign_time_slots_includes_inter_stop_travel_time():
+    """相距约 8 公里的两站之间必须留出通勤时间，不能无缝瞬移。"""
+    coords = {1: (39.9042, 116.4074), 2: (39.9760, 116.4074)}
+    stops = (_stop(1, 90), _stop(2, 60))
+    optimized = RouteOptimizer(None).optimize_day(stops, coords)
+    assert optimized[0].time_slot == "09:00"
+    # 第一站 09:00-10:30，相距约 8km 需 30~40 分钟通勤，第二站应晚于 10:50
+    h, m = (int(part) for part in optimized[1].time_slot.split(":"))
+    assert h * 60 + m >= 10 * 60 + 50
+
+
+def test_route_optimizer_provider_haversine_respects_config(db_session):
+    from app.core.config import Settings
+    from app.services.itinerary_planner import ItineraryPlannerService
+
+    service = ItineraryPlannerService(
+        db_session,
+        Settings(amap_web_service_api_key="fake-amap-key", route_optimizer_provider="haversine"),
+    )
+    assert service._build_optimizer()._amap is None
+
+    auto_service = ItineraryPlannerService(
+        db_session,
+        Settings(amap_web_service_api_key="fake-amap-key", route_optimizer_provider="auto"),
+    )
+    assert auto_service._build_optimizer()._amap is not None

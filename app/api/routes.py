@@ -9,6 +9,26 @@ from app.services.route_builder import RouteBuilderService, RouteUnavailable
 router = APIRouter(prefix="/api/v1/routes", tags=["routes"])
 
 
+@router.get("", dependencies=[Depends(require_entitlement("static_route"))])
+def list_routes(db: Session = Depends(get_db)) -> dict[str, object]:
+    routes = RouteBuilderService(db).list_public()
+    return {
+        "total": len(routes),
+        "items": [
+            {
+                "id": route.id,
+                "title": route.title,
+                "summary": route.summary,
+                "duration_text": route.duration_text,
+                "stop_count": len(route.stops),
+                "stops": [stop.landmark_name for stop in route.stops],
+                "detail_url": f"/routes/{route.id}",
+            }
+            for route in routes
+        ],
+    }
+
+
 @router.get("/{route_id}", response_model=RouteDetailResponse, dependencies=[Depends(require_entitlement("static_route"))])
 def get_route(route_id: int, db: Session = Depends(get_db)) -> RouteDetailResponse:
     try:

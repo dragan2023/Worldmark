@@ -147,29 +147,80 @@
     Object.keys(data).forEach(key => { if (data[key] === '') delete data[key]; });
 
     const enhanced = Boolean(enhancement && enhancement.checked);
-    const endpoint = enhanced ? '/api/v1/itineraries/finalize' : '/api/v1/itineraries';
+    const streamEndpoint = enhanced ? '/api/v1/itineraries/finalize/stream' : '/api/v1/itineraries/stream';
+    const fallbackEndpoint = enhanced ? '/api/v1/itineraries/finalize' : '/api/v1/itineraries';
     let hasFallbackHint = false;
     submitting = true;
     button.disabled = true;
     if (fallbackButton) fallbackButton.classList.add('hidden');
-    button.textContent = enhanced ? '正在调用外部服务增强行程（可能需要 1–2 分钟）…' : '正在生成基础行程…';
-    try {
-      const response = await fetch(endpoint, {
-        method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
-      });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        const detail = body && body.detail;
-        if (detail && typeof detail === 'object' && detail.fallback) {
-          hasFallbackHint = true;
-          // 服务端 message 可能自带句号与降级建议，重复时只保留一份
-          const message = String(detail.message || '外部增强不可用').trim().replace(/[。.!！]\s*$/, '');
-          const hint = message.indexOf('基础规划') === -1 ? detail.fallback : '';
-          throw new Error(hint ? `${message}。${hint}` : message);
-        }
-        throw new Error(parseError(body) || `生成失败（${response.status}）`);
+    button.textContent = enhanced ? '正在调用外部服务增强行程…' : '正在准备行程规划…';
+
+    const buildErrorFromDetail = (detail, statusCode) => {
+      if (detail && typeof detail === 'object' && detail.fallback) {
+        hasFallbackHint = true;
+        const message = String(detail.message || '外部增强不可用').trim().replace(/[。.!！]\s*$/, '');
+        const hint = message.indexOf('基础规划') === -1 ? detail.fallback : '';
+        return new Error(hint ? `${message}。${hint}` : message);
       }
-      location.assign(`/itineraries/${body.id}`);
+      return new Error(parseError({ detail }) || `生成失败（${statusCode || 500}）`);
+    };
+
+    try {
+      const response = await fetch(streamEndpoint, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify(data),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        throw buildErrorFromDetail(body && body.detail, response.status);
+      }
+      let resultBody = null;
+      if (response.body && response.body.getReader) {
+        const reader = response.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+        const processBlock = (block) => {
+          let eventName = 'message';
+          const dataLines = [];
+          for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (!dataLines.length) return;
+          const payload = JSON.parse(dataLines.join('\n'));
+          if (eventName === 'progress' && payload.message) {
+            button.textContent = payload.message;
+          } else if (eventName === 'result') {
+            resultBody = payload;
+          } else if (eventName === 'error') {
+            throw buildErrorFromDetail(payload.detail, payload.status_code);
+          }
+        };
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            if (buffer.trim()) processBlock(buffer);
+            break;
+          }
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split(/\r?\n\r?\n/);
+          buffer = parts.pop() || '';
+          for (const part of parts) {
+            if (part.trim()) processBlock(part);
+          }
+        }
+      } else {
+        const fallbackResp = await fetch(fallbackEndpoint, {
+          method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+        });
+        const body = await fallbackResp.json().catch(() => ({}));
+        if (!fallbackResp.ok) throw buildErrorFromDetail(body && body.detail, fallbackResp.status);
+        resultBody = body;
+      }
+      if (!resultBody || !resultBody.id) throw new Error('未收到行程结果，请重试。');
+      location.assign(`/itineraries/${resultBody.id}`);
     } catch (exception) {
       error.textContent = enhanced && !hasFallbackHint
         ? `${exception.message} 可取消「外部行程增强」改用基础规划。`

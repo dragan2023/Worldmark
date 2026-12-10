@@ -81,6 +81,74 @@
     });
   });
 
+  function consumeIntakeStream(text, onStep) {
+    return fetch("/api/v1/agent/landmarks/intake/stream", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({ input: text })
+    }).then(function (response) {
+      if (!response.ok) {
+        return response.json().catch(function () { return {}; }).then(function (data) {
+          var detail = data && data.detail ? data.detail : "请求失败（" + response.status + "）";
+          if (response.status === 401) {
+            window.location.href = "/login?next=" + encodeURIComponent(window.location.pathname + window.location.search);
+          }
+          var error = new Error(typeof detail === "string" ? detail : JSON.stringify(detail));
+          error.status = response.status;
+          throw error;
+        });
+      }
+      if (!response.body || !response.body.getReader) {
+        return request("POST", "/api/v1/agent/landmarks/intake", { input: text });
+      }
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder("utf-8");
+      var buffer = "";
+      var finalResult = null;
+
+      function processBlock(block) {
+        var eventName = "message";
+        var dataLines = [];
+        block.split(/\r?\n/).forEach(function (line) {
+          if (line.indexOf("event:") === 0) {
+            eventName = line.slice(6).trim();
+          } else if (line.indexOf("data:") === 0) {
+            dataLines.push(line.slice(5).trim());
+          }
+        });
+        if (!dataLines.length) return;
+        var payload = JSON.parse(dataLines.join("\n"));
+        if (eventName === "step" && onStep) {
+          onStep(payload);
+        } else if (eventName === "result") {
+          finalResult = payload;
+        } else if (eventName === "error") {
+          var err = new Error(payload.detail || "一键入库失败");
+          err.status = payload.status_code || 500;
+          throw err;
+        }
+      }
+
+      function pump() {
+        return reader.read().then(function (chunk) {
+          if (chunk.done) {
+            if (buffer.trim()) processBlock(buffer);
+            if (!finalResult) throw new Error("未收到入库结果，请重试。");
+            return finalResult;
+          }
+          buffer += decoder.decode(chunk.value, { stream: true });
+          var parts = buffer.split(/\r?\n\r?\n/);
+          buffer = parts.pop() || "";
+          parts.forEach(function (part) {
+            if (part.trim()) processBlock(part);
+          });
+          return pump();
+        });
+      }
+      return pump();
+    });
+  }
+
   if (form) {
     form.addEventListener("submit", function (event) {
       event.preventDefault();
@@ -93,10 +161,16 @@
       errorEl.textContent = "";
       resultEl.classList.add("hidden");
       resultEl.textContent = "";
-      statusEl.textContent = "AI 正在解析输入、核实资料并生成条目……约需 10-40 秒，请勿关闭页面。";
+      statusEl.textContent = "AI 正在解析输入…";
       statusEl.classList.add("is-busy");
+      var finishedSteps = [];
 
-      request("POST", "/api/v1/agent/landmarks/intake", { input: text })
+      consumeIntakeStream(text, function (step) {
+        var label = STEP_LABELS[step.name] || step.name;
+        var state = STEP_STATUS_LABELS[step.status] || step.status;
+        finishedSteps.push(label + "（" + state + "）");
+        statusEl.textContent = "处理进度：" + finishedSteps.join(" → ") + " …";
+      })
         .then(function (data) {
           statusEl.textContent = "";
           statusEl.classList.remove("is-busy");

@@ -30,6 +30,7 @@ class RouteOptimizer:
     def __init__(self, amap: AmapWebService | None = None) -> None:
         self._amap = amap
         self._cache: dict[tuple[int, int], float] = {}
+        self._duration_cache: dict[tuple[int, int], int] = {}
 
     def optimize_day(
         self,
@@ -65,7 +66,7 @@ class RouteOptimizer:
                 ordered.extend(remaining)
                 break
             ordered.append(remaining.pop(nearest_index))
-        return self._reassign_time_slots(tuple(ordered))
+        return self._reassign_time_slots(tuple(ordered), coords)
 
     @staticmethod
     def _closest_to_coordinate(
@@ -86,10 +87,27 @@ class RouteOptimizer:
     ) -> float:
         key = (min(a_id, b_id), max(a_id, b_id))
         if key not in self._cache:
-            self._cache[key] = self._walking_or_haversine(a_coord, b_coord)
+            distance, duration_minutes = self._measure_leg(a_coord, b_coord)
+            self._cache[key] = distance
+            self._duration_cache[key] = duration_minutes
         return self._cache[key]
 
-    def _walking_or_haversine(self, a: tuple[float, float], b: tuple[float, float]) -> float:
+    def _travel_minutes(
+        self,
+        a_id: int,
+        b_id: int,
+        coords: dict[int, tuple[float, float]],
+    ) -> int:
+        a_coord = coords.get(a_id)
+        b_coord = coords.get(b_id)
+        if a_coord is None or b_coord is None:
+            return 15
+        key = (min(a_id, b_id), max(a_id, b_id))
+        if key not in self._duration_cache:
+            self._distance(a_id, b_id, a_coord, b_coord)
+        return self._duration_cache[key]
+
+    def _measure_leg(self, a: tuple[float, float], b: tuple[float, float]) -> tuple[float, int]:
         if self._amap is not None:
             try:
                 # 库内坐标是 WGS-84，高德步行接口要求 GCJ-02，必须显式转换。
@@ -97,17 +115,53 @@ class RouteOptimizer:
                 b_lng, b_lat = wgs84_to_gcj02(b[1], b[0])
                 result = self._amap.walking_distance(f"{a_lng:.6f},{a_lat:.6f}", f"{b_lng:.6f},{b_lat:.6f}")
                 if result and result.get("distance_meters"):
-                    return float(result["distance_meters"])
+                    distance = float(result["distance_meters"])
+                    raw_seconds = result.get("duration_seconds")
+                    # 3 公里内按步行时长；超过 3 公里改按城市车行/公交估算，避免步行数小时失真
+                    if distance <= 3000 and raw_seconds:
+                        minutes = self._round_travel_minutes(float(raw_seconds) / 60.0, distance)
+                    else:
+                        minutes = self._estimate_travel_minutes(distance)
+                    return distance, minutes
             except Exception:
                 pass
-        return haversine_meters(a, b)
+        distance = haversine_meters(a, b)
+        return distance, self._estimate_travel_minutes(distance)
 
     @staticmethod
-    def _reassign_time_slots(stops: tuple[PlannedStop, ...]) -> tuple[PlannedStop, ...]:
+    def _round_travel_minutes(raw_minutes: float, distance_meters: float) -> int:
+        """极近站点（<250m，如相邻院落）不强加缓冲；其余按 5 分钟步长向上取整。"""
+        if distance_meters < 250:
+            return 0
+        rounded = int(((raw_minutes + 4.999) // 5) * 5)
+        return max(5, rounded)
+
+    @classmethod
+    def _estimate_travel_minutes(cls, distance_meters: float) -> int:
+        """根据两站距离估算通勤分钟数（步长 5 分钟）。"""
+        if distance_meters < 250:
+            return 0
+        if distance_meters <= 2000:
+            # 步行：按 1.3 倍路网系数、约 75 米/分钟估算
+            raw_minutes = (distance_meters * 1.3) / 75.0
+            return cls._round_travel_minutes(raw_minutes, distance_meters)
+        # 2 公里以上：按城市交通约 25 km/h（417 米/分钟）+ 10 分钟候车/停车衔接
+        raw_minutes = (distance_meters * 1.25) / 417.0 + 10.0
+        return cls._round_travel_minutes(raw_minutes, distance_meters)
+
+    def _reassign_time_slots(
+        self,
+        stops: tuple[PlannedStop, ...],
+        coords: dict[int, tuple[float, float]],
+    ) -> tuple[PlannedStop, ...]:
         cursor_minutes = 9 * 60
         result: list[PlannedStop] = []
+        previous_id: int | None = None
         for stop in stops:
+            if previous_id is not None:
+                cursor_minutes += self._travel_minutes(previous_id, stop.landmark_id, coords)
             hours, minutes = divmod(cursor_minutes, 60)
             result.append(replace(stop, time_slot=f"{hours:02d}:{minutes:02d}"))
             cursor_minutes += stop.planned_minutes
+            previous_id = stop.landmark_id
         return tuple(result)

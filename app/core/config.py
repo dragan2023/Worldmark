@@ -50,7 +50,8 @@ class Settings(BaseSettings):
     deepseek_search_api_key: SecretStr | None = None
     deepseek_search_base_url: str | None = None
     http_trust_env: bool = False
-    route_optimizer_provider: str = "haversine"
+    # 动线优化器模式：auto（有高德 Key 时用高德，否则用本地 haversine）| amap | haversine
+    route_optimizer_provider: str = "auto"
 
     @property
     def is_production(self) -> bool:

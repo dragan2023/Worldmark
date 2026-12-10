@@ -66,3 +66,13 @@ def test_anonymous_user_can_read_published_route(client, app, db_session):
 
     assert response.status_code == 200
     assert [stop["landmark_name"] for stop in response.json()["stops"]] == ["第一站", "第二站"]
+
+    listed = client.get("/api/v1/routes")
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 1
+    assert listed.json()["items"][0]["title"] == "匿名可读路线"
+
+    page = client.get("/routes")
+    assert page.status_code == 200
+    assert "匿名可读路线" in page.text
+    assert "官方主题路线" in page.text

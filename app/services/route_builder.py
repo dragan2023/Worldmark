@@ -109,6 +109,32 @@ class RouteBuilderService:
         self._db.refresh(route)
         return route
 
+    def list_public(self) -> tuple[PublicRoute, ...]:
+        """列出全部已发布且所有途径地标均公开的官方精品路线。"""
+        routes = self._db.scalars(
+            select(Route)
+            .where(Route.status == PublicationStatus.PUBLISHED)
+            .options(
+                selectinload(Route.stops)
+                .selectinload(RouteStop.landmark)
+                .selectinload(Landmark.ip_work),
+                selectinload(Route.stops)
+                .selectinload(RouteStop.landmark)
+                .selectinload(Landmark.location),
+                selectinload(Route.stops)
+                .selectinload(RouteStop.landmark)
+                .selectinload(Landmark.sources)
+                .selectinload(LandmarkSource.source),
+            )
+            .order_by(Route.id.asc())
+        ).all()
+        items: list[PublicRoute] = []
+        for route in routes:
+            if len(route.stops) < 2 or any(not self._is_public(stop.landmark) for stop in route.stops):
+                continue
+            items.append(self._to_public(route))
+        return tuple(items)
+
     def get_public(self, route_id: int) -> PublicRoute:
         route = self._load_route(route_id)
         if route.status != PublicationStatus.PUBLISHED:
