@@ -6,7 +6,12 @@
 
 from __future__ import annotations
 
+import json
+import queue
+import threading
+
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -42,22 +47,11 @@ def get_intake_agent(
     return LandmarkIntakeAgent(db, effective)
 
 
-@router.post("/landmarks/intake")
-def intake_landmark(
-    payload: LandmarkIntakeRequest,
-    member: CurrentMember = Depends(require_member),
-    agent: LandmarkIntakeAgent = Depends(get_intake_agent),
-    db: Session = Depends(get_db),
+def _record_contribution_and_build_response(
+    db: Session,
+    member: CurrentMember,
+    outcome,
 ) -> dict[str, object]:
-    try:
-        outcome = agent.intake(payload.input)
-    except LandmarkIntakeUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except LandmarkIntakeDuplicate as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except LandmarkIntakeError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-
     # 记录贡献归属：发布后用于自动提权（二级 → 一级）
     contributor = db.get(User, member.user_id)
     if contributor is not None and contributor.username:
@@ -89,3 +83,74 @@ def intake_landmark(
         "search_run_id": outcome.search_run_id,
         "review_note": "条目已作为候选入库（未公开），需管理员审核发布后才会出现在目录中。",
     }
+
+
+def _sse_event(event: str, data: dict[str, object]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+@router.post("/landmarks/intake")
+def intake_landmark(
+    payload: LandmarkIntakeRequest,
+    member: CurrentMember = Depends(require_member),
+    agent: LandmarkIntakeAgent = Depends(get_intake_agent),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    try:
+        outcome = agent.intake(payload.input)
+    except LandmarkIntakeUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except LandmarkIntakeDuplicate as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except LandmarkIntakeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return _record_contribution_and_build_response(db, member, outcome)
+
+
+@router.post("/landmarks/intake/stream")
+def intake_landmark_stream(
+    payload: LandmarkIntakeRequest,
+    member: CurrentMember = Depends(require_member),
+    agent: LandmarkIntakeAgent = Depends(get_intake_agent),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """SSE 流式推送一键入库各阶段进度（step）与最终结果（result/error）。"""
+    events: queue.Queue[tuple[str, dict[str, object]] | None] = queue.Queue()
+
+    def worker() -> None:
+        try:
+            outcome = agent.intake(
+                payload.input,
+                on_step=lambda step: events.put(
+                    ("step", {"name": step.name, "status": step.status, "detail": step.detail})
+                ),
+            )
+            result = _record_contribution_and_build_response(db, member, outcome)
+            events.put(("result", result))
+        except LandmarkIntakeUnavailable as exc:
+            events.put(("error", {"status_code": 503, "detail": str(exc)}))
+        except LandmarkIntakeDuplicate as exc:
+            events.put(("error", {"status_code": 409, "detail": str(exc)}))
+        except LandmarkIntakeError as exc:
+            events.put(("error", {"status_code": 422, "detail": str(exc)}))
+        except Exception as exc:
+            events.put(("error", {"status_code": 500, "detail": f"一键入库执行失败：{exc}"}))
+        finally:
+            events.put(None)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+    def generate():
+        while True:
+            item = events.get()
+            if item is None:
+                break
+            event_name, data = item
+            yield _sse_event(event_name, data)
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

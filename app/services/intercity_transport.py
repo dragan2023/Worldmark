@@ -56,8 +56,18 @@ def city_key(city: str) -> str:
 class IntercityTransportPlanner:
     """按「出发地—目的地—日期」给出一条可核对的交通建议。"""
 
-    def __init__(self, search_api_key: str | None, base_url: str | None = None) -> None:
-        self._search = DeepSeekWebSearchProvider(search_api_key, base_url) if search_api_key else None
+    def __init__(
+        self,
+        search_api_key: str | None,
+        base_url: str | None = None,
+        *,
+        trust_env: bool = False,
+    ) -> None:
+        self._search = (
+            DeepSeekWebSearchProvider(search_api_key, base_url, trust_env=trust_env)
+            if search_api_key
+            else None
+        )
 
     def suggest(self, from_city: str, to_city: str, travel_date, *, label: str = "去程") -> IntercityLeg | None:
         origin = (from_city or "").strip()

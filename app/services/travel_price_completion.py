@@ -50,10 +50,22 @@ class TravelPriceCompletionService:
     amap_source = "高德地图 POI"
     search_source = "DeepSeek 网页搜索"
 
-    def __init__(self, adapter: MeituanTravelMcp | None, *, amap: AmapWebService | None = None, search_api_key: str | None = None) -> None:
+    def __init__(
+        self,
+        adapter: MeituanTravelMcp | None,
+        *,
+        amap: AmapWebService | None = None,
+        search_api_key: str | None = None,
+        search_base_url: str | None = None,
+        trust_env: bool = False,
+    ) -> None:
         self._adapter = adapter
         self._amap = amap
-        self._search = DeepSeekWebSearchProvider(search_api_key) if search_api_key else None
+        self._search = (
+            DeepSeekWebSearchProvider(search_api_key, search_base_url, trust_env=trust_env)
+            if search_api_key
+            else None
+        )
 
     def complete(self, plan: StructuredTravelPlan) -> StructuredTravelPlan:
         missing = [item for item in plan.items if item.amount is None and item.category in {"scenic", "food"}]

@@ -44,8 +44,12 @@ class Settings(BaseSettings):
     admin_api_token: SecretStr | None = None
     deepseek_api_key: SecretStr | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
-    deepseek_model: str = "deepseek-v4-flash"
+    deepseek_model: str = "deepseek-flash"
+    deepseek_planner_model: str | None = None
     deepseek_thinking: bool = False
+    deepseek_search_api_key: SecretStr | None = None
+    deepseek_search_base_url: str | None = None
+    http_trust_env: bool = False
     route_optimizer_provider: str = "haversine"
 
     @property
@@ -77,6 +81,31 @@ class Settings(BaseSettings):
     def effective_meituan_travel_token(self) -> SecretStr | None:
         """Use the official Skill token name while preserving local migration compatibility."""
         return self.meituan_ht_token or self.meituan_travel_token
+
+    @property
+    def effective_planner_model(self) -> str:
+        """复杂行程规划优先使用分级模型（如 deepseek-v4-pro），未配置时回落默认模型。"""
+        override = (self.deepseek_planner_model or "").strip()
+        return override or self.deepseek_model
+
+    @property
+    def effective_search_api_key(self) -> SecretStr | None:
+        """网页检索优先使用独立配置的检索密钥，未配置时回落主 LLM 密钥。"""
+        if self.deepseek_search_api_key and self.deepseek_search_api_key.get_secret_value().strip():
+            return self.deepseek_search_api_key
+        if self.deepseek_api_key and self.deepseek_api_key.get_secret_value().strip():
+            return self.deepseek_api_key
+        return None
+
+    @property
+    def effective_search_base_url(self) -> str:
+        """网页检索地址：显式配置优先；单独配了检索密钥时走官方地址；否则回落主接口地址。"""
+        override = (self.deepseek_search_base_url or "").strip()
+        if override:
+            return override
+        if self.deepseek_search_api_key and self.deepseek_search_api_key.get_secret_value().strip():
+            return "https://api.deepseek.com"
+        return self.deepseek_base_url
 
 
 @lru_cache

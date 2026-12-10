@@ -6,7 +6,7 @@ make a real network call.
 """
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Any
 
 import httpx
@@ -128,15 +128,17 @@ class DeepSeekClient:
         self,
         api_key: str | None,
         base_url: str = "https://api.deepseek.com",
-        model: str = "deepseek-v4-flash",
+        model: str = "deepseek-flash",
         thinking: bool = False,
         transport: httpx.BaseTransport | None = None,
+        trust_env: bool = False,
     ) -> None:
         self._api_key = api_key
         self._base_url = base_url.rstrip("/")
         self._model = model
         self._thinking = thinking
         self._transport = transport
+        self._trust_env = trust_env
 
     def chat(
         self,
@@ -148,6 +150,53 @@ class DeepSeekClient:
         payload = self._build_payload(messages, temperature=temperature)
         body = self._post(payload)
         return self._extract_content(body)
+
+    def chat_stream(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        temperature: float | None = None,
+    ) -> Iterator[str]:
+        """Stream assistant text chunks via OpenAI-compatible SSE (stream=True)."""
+        if not self._api_key:
+            raise DeepSeekConfigurationError("DEEPSEEK_API_KEY is not configured.")
+        payload = self._build_payload(messages, temperature=temperature, stream=True)
+        headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
+        try:
+            with httpx.Client(timeout=60.0, transport=self._transport, trust_env=self._trust_env) as client:
+                with client.stream(
+                    "POST",
+                    f"{self._base_url}/chat/completions",
+                    headers=headers,
+                    json=payload,
+                ) as response:
+                    response.raise_for_status()
+                    for raw_line in response.iter_lines():
+                        line = raw_line.strip()
+                        if not line or not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if data_str == "[DONE]":
+                            break
+                        try:
+                            chunk = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        choices = chunk.get("choices") or []
+                        if not isinstance(choices, list) or not choices:
+                            continue
+                        delta = choices[0].get("delta") or {}
+                        piece = delta.get("content")
+                        if isinstance(piece, str) and piece:
+                            yield piece
+        except httpx.HTTPStatusError as exc:
+            status_code = exc.response.status_code
+            raise DeepSeekClientError(
+                _status_message(status_code),
+                retryable=status_code not in _NON_RETRYABLE_STATUS,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise DeepSeekClientError("无法连接 DeepSeek 模型服务，请检查网络或代理设置。") from exc
 
     def generate_json(
         self,
@@ -197,16 +246,26 @@ class DeepSeekClient:
                 return None
         return parsed if isinstance(parsed, dict) else None
 
+    def _supports_thinking_param(self) -> bool:
+        """仅 DeepSeek 官方接口或 deepseek-* 模型支持 thinking 开关，避免第三方兼容服务商报 400。"""
+        base = self._base_url.lower()
+        model = self._model.lower()
+        return "api.deepseek.com" in base or model.startswith("deepseek-")
+
     def _build_payload(
         self,
         messages: list[dict[str, str]],
         *,
         temperature: float | None = None,
+        stream: bool = False,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {"model": self._model, "messages": messages, "stream": False}
+        payload: dict[str, Any] = {"model": self._model, "messages": messages, "stream": stream}
         # DeepSeek V4 enables thinking mode by default; we opt out unless requested,
-        # since structured generation benefits more from a deterministic, cheaper path.
-        payload["thinking"] = {"type": "enabled" if self._thinking else "disabled"}
+        # while omitting the DeepSeek-specific field for third-party OpenAI-compatible vendors.
+        if self._thinking:
+            payload["thinking"] = {"type": "enabled"}
+        elif self._supports_thinking_param():
+            payload["thinking"] = {"type": "disabled"}
         if temperature is not None:
             payload["temperature"] = temperature
         return payload
@@ -216,7 +275,7 @@ class DeepSeekClient:
             raise DeepSeekConfigurationError("DEEPSEEK_API_KEY is not configured.")
         headers = {"Authorization": f"Bearer {self._api_key}", "Content-Type": "application/json"}
         try:
-            with httpx.Client(timeout=60.0, transport=self._transport) as client:
+            with httpx.Client(timeout=60.0, transport=self._transport, trust_env=self._trust_env) as client:
                 response = client.post(f"{self._base_url}/chat/completions", headers=headers, json=payload)
                 response.raise_for_status()
         except httpx.HTTPStatusError as exc:

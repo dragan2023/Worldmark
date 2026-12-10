@@ -83,10 +83,17 @@ CLIENT_SPECS: tuple[ApiClientSpec, ...] = (
             ),
             ConfigField(
                 env="DEEPSEEK_MODEL",
-                label="模型名",
+                label="默认模型名",
                 secret=False,
-                placeholder="deepseek-chat",
-                hint="以服务商文档提供的模型名为准。",
+                placeholder="deepseek-flash",
+                hint="以服务商文档提供的模型名为准，用于常规解析与轻量抽取。",
+            ),
+            ConfigField(
+                env="DEEPSEEK_PLANNER_MODEL",
+                label="行程规划模型（可选）",
+                secret=False,
+                placeholder="deepseek-v4-pro",
+                hint="复杂多日行程规划使用的强推理模型；留空则沿用默认模型名。",
             ),
         ),
         apply_url="https://platform.deepseek.com/api_keys",
@@ -94,8 +101,35 @@ CLIENT_SPECS: tuple[ApiClientSpec, ...] = (
         requirement="recommended",
         note=(
             "未配置时 AI 行程生成回退到本地确定性生成器，「一键入库」不可用。"
-            "检索与抓取走 DeepSeek 官方接口，换成其他 OpenAI 兼容服务商时该能力不可用。"
+            "更换为第三方 OpenAI 兼容服务商时，可在下方「网页检索与抓取」单独填写 DeepSeek Key 保持联网检索可用。"
         ),
+    ),
+    ApiClientSpec(
+        id="deepseek_search",
+        name="DeepSeek 网页检索与抓取（可选独立配置）",
+        vendor="DeepSeek 官方工具接口",
+        purpose="一键入库资料检索、周边景点餐饮防幻觉检索、跨城交通与价格参考（/v1/tools/search、/v1/tools/fetch）。",
+        features=("一键入库联网检索", "周边 POI 检索", "跨城交通与价格参考"),
+        fields=(
+            ConfigField(
+                env="DEEPSEEK_SEARCH_API_KEY",
+                label="独立检索 API Key",
+                secret=True,
+                placeholder="sk-...（留空则自动复用上方 LLM API Key）",
+                hint="仅在上方 LLM 切换为其他非 DeepSeek 服务商时需要单独填写。",
+            ),
+            ConfigField(
+                env="DEEPSEEK_SEARCH_BASE_URL",
+                label="检索接口地址",
+                secret=False,
+                placeholder="https://api.deepseek.com",
+                hint="留空时：若已配独立检索 Key 则默认走官方地址，否则跟随上方 LLM 接口地址。",
+            ),
+        ),
+        apply_url="https://platform.deepseek.com/api_keys",
+        docs_url="https://api-docs.deepseek.com/zh-cn/",
+        requirement="optional",
+        note="默认与上方 DeepSeek LLM 共用同一个密钥；拆开后可实现「第三方模型对话 + DeepSeek 官方联网检索」混搭。",
     ),
     ApiClientSpec(
         id="amap",
@@ -337,6 +371,7 @@ def run_client_probe(client_id: str, settings: Settings) -> tuple[bool, str]:
             base_url=settings.deepseek_base_url,
             model=settings.deepseek_model,
             thinking=settings.deepseek_thinking,
+            trust_env=settings.http_trust_env,
         )
         try:
             reply = client.chat([{"role": "user", "content": "连接测试，请只回复：正常"}])
@@ -345,6 +380,24 @@ def run_client_probe(client_id: str, settings: Settings) -> tuple[bool, str]:
         except DeepSeekClientError as exc:
             return False, f"LLM 请求失败：{exc}"
         return True, f"模型 {settings.deepseek_model} 响应正常：{reply[:40]}"
+
+    if client_id == "deepseek_search":
+        from app.integrations.search.base import SearchConfigurationError, SearchProviderError
+        from app.integrations.search.deepseek_web_search import DeepSeekWebSearchProvider
+
+        key = settings.effective_search_api_key
+        if not key or not key.get_secret_value().strip():
+            return False, "未配置 DEEPSEEK_SEARCH_API_KEY（且未配置可回落的 DEEPSEEK_API_KEY）。"
+        provider = DeepSeekWebSearchProvider(
+            key.get_secret_value().strip(),
+            base_url=settings.effective_search_base_url,
+            trust_env=settings.http_trust_env,
+        )
+        try:
+            result = provider.search("故宫博物院 开放时间", count=1)
+        except (SearchConfigurationError, SearchProviderError) as exc:
+            return False, f"网页检索请求失败：{exc}"
+        return True, f"网页检索接口正常，返回 {len(result.references)} 条参考。"
 
     if client_id == "meituan":
         token = settings.effective_meituan_travel_token

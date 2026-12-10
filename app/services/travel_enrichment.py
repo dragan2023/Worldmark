@@ -60,9 +60,16 @@ class TravelEnrichmentService:
         adapter: MeituanTravelMcp | None,
         search_api_key: str | None = None,
         amap: AmapWebService | None = None,
+        *,
+        search_base_url: str | None = None,
+        trust_env: bool = False,
     ) -> None:
         self._adapter = adapter
-        self._search = DeepSeekWebSearchProvider(search_api_key) if search_api_key else None
+        self._search = (
+            DeepSeekWebSearchProvider(search_api_key, search_base_url, trust_env=trust_env)
+            if search_api_key
+            else None
+        )
         self._amap = amap
 
     # 响应里出现这些标记，说明已经是逐日行程，只是解析器没全部识别：不必再花 1–2 分钟重问

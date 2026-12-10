@@ -79,8 +79,9 @@ class ItineraryPlannerService:
         client = DeepSeekClient(
             key,
             self._settings.deepseek_base_url,
-            self._settings.deepseek_model,
+            self._settings.effective_planner_model,
             thinking=self._settings.deepseek_thinking,
+            trust_env=self._settings.http_trust_env,
         )
         return DeepSeekItineraryGenerator(client)
 
@@ -93,27 +94,38 @@ class ItineraryPlannerService:
     def _build_travel_enrichment(self) -> TravelEnrichmentService:
         effective_token = self._settings.effective_meituan_travel_token
         token = effective_token.get_secret_value() if effective_token else None
-        search_key = self._settings.deepseek_api_key.get_secret_value() if self._settings.deepseek_api_key else None
+        effective_search_key = self._settings.effective_search_api_key
+        search_key = effective_search_key.get_secret_value() if effective_search_key else None
         amap_key = self._settings.amap_web_service_api_key.get_secret_value() if self._settings.amap_web_service_api_key else None
         return TravelEnrichmentService(
             MeituanTravelMcp(token) if token else None,
             search_api_key=search_key,
             amap=AmapWebService(amap_key) if amap_key else None,
+            search_base_url=self._settings.effective_search_base_url,
+            trust_env=self._settings.http_trust_env,
         )
 
     def _build_intercity_planner(self) -> IntercityTransportPlanner:
-        key = self._settings.deepseek_api_key.get_secret_value() if self._settings.deepseek_api_key else None
-        return IntercityTransportPlanner(key, self._settings.deepseek_base_url)
+        effective_search_key = self._settings.effective_search_api_key
+        key = effective_search_key.get_secret_value() if effective_search_key else None
+        return IntercityTransportPlanner(
+            key,
+            self._settings.effective_search_base_url,
+            trust_env=self._settings.http_trust_env,
+        )
 
     def _build_price_completion(self) -> TravelPriceCompletionService:
         effective_token = self._settings.effective_meituan_travel_token
         token = effective_token.get_secret_value() if effective_token else None
         amap_key = self._settings.amap_web_service_api_key.get_secret_value() if self._settings.amap_web_service_api_key else None
-        search_key = self._settings.deepseek_api_key.get_secret_value() if self._settings.deepseek_api_key else None
+        effective_search_key = self._settings.effective_search_api_key
+        search_key = effective_search_key.get_secret_value() if effective_search_key else None
         return TravelPriceCompletionService(
             MeituanTravelMcp(token) if token else None,
             amap=AmapWebService(amap_key) if amap_key else None,
             search_api_key=search_key,
+            search_base_url=self._settings.effective_search_base_url,
+            trust_env=self._settings.http_trust_env,
         )
 
     def _optimize_routes(
@@ -178,21 +190,25 @@ class ItineraryPlannerService:
     # ------------------------------------------------------ 周边景点与餐饮补充
 
     def _build_nearby_poi_service(self) -> NearbyPoiService | None:
-        key = self._settings.deepseek_api_key.get_secret_value() if self._settings.deepseek_api_key else None
-        if not key:
+        llm_key = self._settings.deepseek_api_key.get_secret_value() if self._settings.deepseek_api_key else None
+        effective_search_key = self._settings.effective_search_api_key
+        search_key = effective_search_key.get_secret_value() if effective_search_key else None
+        if not llm_key or not search_key:
             return None
         llm = DeepSeekClient(
-            key,
+            llm_key,
             self._settings.deepseek_base_url,
             self._settings.deepseek_model,
             thinking=self._settings.deepseek_thinking,
+            trust_env=self._settings.http_trust_env,
         )
         amap_key = self._settings.amap_web_service_api_key.get_secret_value() if self._settings.amap_web_service_api_key else None
         return NearbyPoiService(
-            key,
+            search_key,
             llm,
-            base_url=self._settings.deepseek_base_url,
+            base_url=self._settings.effective_search_base_url,
             amap=AmapWebService(amap_key) if amap_key else None,
+            trust_env=self._settings.http_trust_env,
         )
 
     def _collect_nearby_pois(

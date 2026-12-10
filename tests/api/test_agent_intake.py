@@ -20,10 +20,13 @@ class StubAgent:
         self._error = error
         self.received = None
 
-    def intake(self, text):
+    def intake(self, text, *, on_step=None):
         self.received = text
         if self._error is not None:
             raise self._error
+        if on_step is not None and self._outcome is not None:
+            for step in self._outcome.steps:
+                on_step(step)
         return self._outcome
 
 
@@ -148,3 +151,20 @@ def test_intake_records_contribution_ownership(client, app, db_session):
     assert contribution.contributor_user_id == member.id
     user = db_session.get(User, member.id)
     assert contribution.contributor_name == user.username
+
+
+def test_intake_stream_emits_step_and_result_sse_events(client, app, db_session):
+    app.dependency_overrides[get_intake_agent] = lambda: StubAgent(outcome=_outcome())
+
+    response = client.post(
+        "/api/v1/agent/landmarks/intake/stream",
+        json={"input": "黑神话悟空 小西天"},
+        headers=_auth_headers(db_session),
+    )
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/event-stream")
+    assert "event: step" in response.text
+    assert '"name": "parse"' in response.text
+    assert "event: result" in response.text
+    assert '"landmark_id": 7' in response.text

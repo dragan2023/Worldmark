@@ -19,6 +19,7 @@ from app.services.permissions import normalize_role
 # provider → 该 provider 在 Settings 中对应的密钥字段
 PROVIDER_FIELDS: dict[str, tuple[str, ...]] = {
     "deepseek": ("deepseek_api_key",),
+    "deepseek_search": ("deepseek_search_api_key",),
     "amap": ("amap_web_service_api_key",),
     "meituan": ("meituan_ht_token", "meituan_travel_token"),
 }

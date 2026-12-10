@@ -74,8 +74,13 @@ class NearbyPoiService:
         *,
         base_url: str | None = None,
         amap=None,
+        trust_env: bool = False,
     ) -> None:
-        self._search = DeepSeekWebSearchProvider(search_api_key, base_url) if search_api_key else None
+        self._search = (
+            DeepSeekWebSearchProvider(search_api_key, base_url, trust_env=trust_env)
+            if search_api_key
+            else None
+        )
         self._llm = llm
         self._amap = amap
 

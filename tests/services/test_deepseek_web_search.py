@@ -111,3 +111,56 @@ def test_search_status_errors_are_readable():
 
     with pytest.raises(SearchProviderError, match="Key"):
         DeepSeekWebSearchProvider("k", transport=httpx.MockTransport(handler)).search("x")
+
+
+def test_settings_search_and_planner_resolution():
+    # 默认全部回落主 LLM 配置
+    base = Settings(deepseek_api_key="sk-main", deepseek_base_url="https://api.deepseek.com", deepseek_model="deepseek-flash")
+    assert base.effective_planner_model == "deepseek-flash"
+    assert base.effective_search_api_key.get_secret_value() == "sk-main"
+    assert base.effective_search_base_url == "https://api.deepseek.com"
+
+    # 配置独立检索密钥与分级规划模型时，主 LLM 可切第三方服务商而不影响 DeepSeek 官方检索
+    split = Settings(
+        deepseek_api_key="sk-third-party",
+        deepseek_base_url="https://api.siliconflow.cn/v1",
+        deepseek_model="Qwen/Qwen2.5-72B-Instruct",
+        deepseek_planner_model="deepseek-v4-pro",
+        deepseek_search_api_key="sk-ds-search",
+    )
+    assert split.effective_planner_model == "deepseek-v4-pro"
+    assert split.effective_search_api_key.get_secret_value() == "sk-ds-search"
+    assert split.effective_search_base_url == "https://api.deepseek.com"
+
+    # 显式指定自定义检索网关地址
+    custom = Settings(
+        deepseek_api_key="sk-main",
+        deepseek_search_api_key="sk-ds-search",
+        deepseek_search_base_url="https://search-gateway.internal",
+    )
+    assert custom.effective_search_base_url == "https://search-gateway.internal"
+
+
+def test_enrichment_and_price_completion_forward_search_base_url_and_trust_env():
+    from app.services.travel_enrichment import TravelEnrichmentService
+    from app.services.travel_price_completion import TravelPriceCompletionService
+
+    enrichment = TravelEnrichmentService(
+        None,
+        search_api_key="sk-search",
+        search_base_url="https://proxy.example.com/",
+        trust_env=True,
+    )
+    assert enrichment._search is not None
+    assert enrichment._search._base_url == "https://proxy.example.com"
+    assert enrichment._search._trust_env is True
+
+    completion = TravelPriceCompletionService(
+        None,
+        search_api_key="sk-search",
+        search_base_url="https://proxy.example.com/",
+        trust_env=True,
+    )
+    assert completion._search is not None
+    assert completion._search._base_url == "https://proxy.example.com"
+    assert completion._search._trust_env is True

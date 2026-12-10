@@ -19,7 +19,7 @@ def test_chat_returns_message_content():
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/chat/completions"
         body = json.loads(request.content)
-        assert body["model"] == "deepseek-v4-flash"
+        assert body["model"] == "deepseek-flash"
         assert body["thinking"] == {"type": "disabled"}
         assert body["messages"][0]["role"] == "user"
         return httpx.Response(200, json={"choices": [{"message": {"role": "assistant", "content": "你好"}}]})
@@ -144,3 +144,45 @@ def test_retryable_status_is_retried():
 
     assert _client(handler).generate_json([{"role": "user", "content": "给我 json"}]) == {"answer": 42}
     assert calls["count"] == 2
+
+
+def test_third_party_openai_vendor_omits_thinking_field_by_default():
+    """切换为第三方 OpenAI 兼容服务商且未显式开启 thinking 时，不发送 thinking 字段避免 400。"""
+    captured: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured["body"] = json.loads(request.content)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    client = DeepSeekClient(
+        "third-party-key",
+        base_url="https://api.siliconflow.cn/v1",
+        model="Qwen/Qwen2.5-72B-Instruct",
+        thinking=False,
+        transport=httpx.MockTransport(handler),
+    )
+    assert client.chat([{"role": "user", "content": "hi"}]) == "ok"
+    assert "thinking" not in captured["body"]
+
+
+def test_chat_stream_yields_incremental_chunks():
+    sse_body = (
+        'data: {"choices":[{"delta":{"content":"你好"}}]}\n\n'
+        'data: {"choices":[{"delta":{"content":"，世界"}}]}\n\n'
+        "data: [DONE]\n\n"
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["stream"] is True
+        return httpx.Response(200, text=sse_body, headers={"content-type": "text/event-stream"})
+
+    chunks = list(_client(handler).chat_stream([{"role": "user", "content": "hi"}]))
+    assert chunks == ["你好", "，世界"]
+
+
+def test_trust_env_defaults_to_false_for_proxy_consistency():
+    client = DeepSeekClient("test-key")
+    assert client._trust_env is False
+    client_with_proxy = DeepSeekClient("test-key", trust_env=True)
+    assert client_with_proxy._trust_env is True

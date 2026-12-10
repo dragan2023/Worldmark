@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -122,6 +123,7 @@ class LandmarkIntakeAgent:
                 base_url=self._settings.deepseek_base_url,
                 model=self._settings.deepseek_model,
                 thinking=self._settings.deepseek_thinking,
+                trust_env=self._settings.http_trust_env,
             )
         return self._llm
 
@@ -129,10 +131,11 @@ class LandmarkIntakeAgent:
         if self._search_service is None:
             from app.integrations.search.deepseek_web_search import DeepSeekWebSearchProvider
 
-            key = self._settings.deepseek_api_key
+            key = self._settings.effective_search_api_key
             provider = DeepSeekWebSearchProvider(
                 api_key=key.get_secret_value().strip() if key and key.get_secret_value().strip() else None,
-                base_url=self._settings.deepseek_base_url,
+                base_url=self._settings.effective_search_base_url,
+                trust_env=self._settings.http_trust_env,
             )
             self._search_service = SearchDiscoveryService(self._db, self._settings, provider)
         return self._search_service
@@ -147,7 +150,12 @@ class LandmarkIntakeAgent:
 
     # ---------- 编排入口 ----------
 
-    def intake(self, raw_input: str) -> IntakeOutcome:
+    def intake(
+        self,
+        raw_input: str,
+        *,
+        on_step: Callable[[IntakeStep], None] | None = None,
+    ) -> IntakeOutcome:
         text = (raw_input or "").strip()
         if len(text) < 2:
             raise LandmarkIntakeError("请输入「作品名 + 地标名」，例如：黑神话悟空 小西天。")
@@ -157,6 +165,11 @@ class LandmarkIntakeAgent:
         llm = self._ensure_llm()
         steps: list[IntakeStep] = []
         warnings: list[str] = []
+
+        def record_step(step: IntakeStep) -> None:
+            steps.append(step)
+            if on_step is not None:
+                on_step(step)
 
         # 1) 解析意图
         try:
@@ -186,7 +199,7 @@ class LandmarkIntakeAgent:
             raise LandmarkIntakeError("无法确定地标名，请补充要入库的地标。")
         if "自动选择" in notes:
             warnings.append(f"输入未指明地标，AI 已自动选择：{landmark_name}（{notes}）。")
-        steps.append(IntakeStep("parse", "ok", f"{work_title} × {landmark_name}"))
+        record_step(IntakeStep("parse", "ok", f"{work_title} × {landmark_name}"))
 
         # 2) 联网检索（可选）
         references: list[dict[str, str]] = []
@@ -206,7 +219,7 @@ class LandmarkIntakeAgent:
                 }
                 for record in search_run.references
             ][:8]
-            steps.append(
+            record_step(
                 IntakeStep(
                     "research",
                     "ok" if references else "skipped",
@@ -216,7 +229,7 @@ class LandmarkIntakeAgent:
             if not references:
                 warnings.append("联网检索没有返回可用参考，来源可信度较低，审核发布前请人工核实。")
         except Exception as exc:
-            steps.append(IntakeStep("research", "skipped", str(exc)))
+            record_step(IntakeStep("research", "skipped", str(exc)))
             warnings.append(
                 "联网检索不可用（未配置 DEEPSEEK_API_KEY 或调用失败），来源未经联网核实，审核发布前请人工确认。"
             )
@@ -274,7 +287,7 @@ class LandmarkIntakeAgent:
         except ValidationError as exc:
             message = "; ".join(f"{'.'.join(str(part) for part in error['loc'])}: {error['msg']}" for error in exc.errors())
             raise LandmarkIntakeError(f"生成的条目字段校验失败：{message}") from exc
-        steps.append(IntakeStep("compose", "ok", f"地址：{row.normalized_address}"))
+        record_step(IntakeStep("compose", "ok", f"地址：{row.normalized_address}"))
 
         # 4) 地理编码（失败留空，绝不编造）
         try:
@@ -284,9 +297,9 @@ class LandmarkIntakeAgent:
             warnings.append(f"坐标解析服务调用失败：{exc}")
         if coords is not None:
             row.latitude, row.longitude = coords
-            steps.append(IntakeStep("ground", "ok", f"坐标 {coords[0]:.6f},{coords[1]:.6f}"))
+            record_step(IntakeStep("ground", "ok", f"坐标 {coords[0]:.6f},{coords[1]:.6f}"))
         else:
-            steps.append(IntakeStep("ground", "skipped", "未能解析出坐标"))
+            record_step(IntakeStep("ground", "skipped", "未能解析出坐标"))
             warnings.append("未能解析出坐标（已留空），审核发布前请人工补全。")
 
         # 5) 入库为候选
@@ -299,7 +312,7 @@ class LandmarkIntakeAgent:
                 ) from exc
             raise LandmarkIntakeError(str(exc)) from exc
         self._db.commit()
-        steps.append(IntakeStep("persist", "ok", f"landmark #{landmark.id}"))
+        record_step(IntakeStep("persist", "ok", f"landmark #{landmark.id}"))
 
         return IntakeOutcome(
             landmark_id=landmark.id,

@@ -48,8 +48,9 @@ def test_snapshot_masks_secret_and_reports_status(client, monkeypatch):
             "DEEPSEEK_API_KEY",
             "DEEPSEEK_BASE_URL",
             "DEEPSEEK_MODEL",
+            "DEEPSEEK_PLANNER_MODEL",
         ]
-        assert {item["id"] for item in data["clients"]} == {"llm", "amap", "meituan", "maptile"}
+        assert {item["id"] for item in data["clients"]} == {"llm", "deepseek_search", "amap", "meituan", "maptile"}
     finally:
         get_settings.cache_clear()
 

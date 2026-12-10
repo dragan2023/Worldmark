@@ -60,10 +60,12 @@ class DeepSeekWebSearchProvider:
         api_key: str | None,
         base_url: str | None = None,
         transport: httpx.BaseTransport | None = None,
+        trust_env: bool = False,
     ) -> None:
         self._api_key = api_key
         self._base_url = (base_url or self.default_base_url).rstrip("/")
         self._transport = transport
+        self._trust_env = trust_env
 
     def search(self, query: str, count: int = 8) -> SearchResult:
         if not self._api_key:
@@ -96,7 +98,7 @@ class DeepSeekWebSearchProvider:
             "Content-Type": "application/json",
         }
         try:
-            with httpx.Client(timeout=20.0, transport=self._transport, trust_env=False) as client:
+            with httpx.Client(timeout=20.0, transport=self._transport, trust_env=self._trust_env) as client:
                 response = client.post(self._base_url + path, headers=headers, json=dict(payload))
                 response.raise_for_status()
         except httpx.HTTPStatusError as exc:

@@ -459,6 +459,7 @@ class LandmarkAlbumEditorService:
                     base_url=self._settings.deepseek_base_url,
                     model=self._settings.deepseek_model,
                     thinking=self._settings.deepseek_thinking,
+                    trust_env=self._settings.http_trust_env,
                 )
         return self._llm
 

@@ -12,9 +12,11 @@ class SearchDiscoveryService:
     def __init__(self, db: Session, settings: Settings | None = None, provider: SearchProvider | None = None) -> None:
         self._db = db
         self._settings = settings or get_settings()
+        search_key = self._settings.effective_search_api_key
         self._provider = provider or DeepSeekWebSearchProvider(
-            api_key=self._settings.deepseek_api_key.get_secret_value() if self._settings.deepseek_api_key else None,
-            base_url=self._settings.deepseek_base_url,
+            api_key=search_key.get_secret_value() if search_key else None,
+            base_url=self._settings.effective_search_base_url,
+            trust_env=self._settings.http_trust_env,
         )
 
     def discover(self, query_template: str, query: str) -> SearchRun:
