@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     deepseek_search_api_key: SecretStr | None = None
     deepseek_search_base_url: str | None = None
     http_trust_env: bool = False
+    # 平台托管模式：true 时普通用户可用平台 Key + 积分扣费（自配个人 Key 时仍优先走 BYOK 免扣积分）
+    platform_hosted_keys: bool = False
     # 动线优化器模式：auto（有高德 Key 时用高德，否则用本地 haversine）| amap | haversine
     route_optimizer_provider: str = "auto"
 

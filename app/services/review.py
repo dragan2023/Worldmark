@@ -17,11 +17,12 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.contribution import LandmarkContribution
-from app.models.enums import PublicationStatus, VerificationStatus, UserRole
+from app.models.enums import PassCardSource, PublicationStatus, UserRole, VerificationStatus
 from app.models.ip_work import IPWork
 from app.models.landmark import Landmark
 from app.models.review import LandmarkReview
 from app.models.user import User
+from app.services.credits_service import CreditsService
 
 logger = logging.getLogger("app.review")
 
@@ -66,7 +67,7 @@ class LandmarkReviewService:
         if not landmark.sources:
             raise ReviewValidationError("A landmark needs at least one source before publication.")
         landmark.published_at = datetime.now(UTC)
-        self._promote_contributor(landmark)
+        self._promote_contributor(landmark, reward_pass_card=True)
         self._sync_work_publication(landmark)
         self._db.commit()
         self._db.refresh(landmark)
@@ -147,8 +148,8 @@ class LandmarkReviewService:
         )
         work.status = PublicationStatus.PUBLISHED if public_count else PublicationStatus.DRAFT
 
-    def _promote_contributor(self, landmark: Landmark) -> None:
-        """发布即「通过上架」：贡献者从二级自动升为一级（幂等，只升不降）。"""
+    def _promote_contributor(self, landmark: Landmark, *, reward_pass_card: bool = False) -> None:
+        """发布即「通过上架」：贡献者自动提权，并幂等发放 1 张「山河行帖」共创奖励。"""
         contribution = self._db.scalar(
             select(LandmarkContribution)
             .where(LandmarkContribution.landmark_id == landmark.id)
@@ -160,6 +161,13 @@ class LandmarkReviewService:
         user = self._db.get(User, contribution.contributor_user_id)
         if user is not None and user.role == UserRole.LEVEL2.value:
             user.role = UserRole.LEVEL1.value
+        if reward_pass_card and user is not None:
+            CreditsService(self._db).grant_pass_card(
+                user.id,
+                source_type=PassCardSource.CONTRIBUTION_REWARD.value,
+                source_ref=f"landmark:{landmark.id}",
+                commit=False,
+            )
 
     def _get_landmark(self, landmark_id: int) -> Landmark:
         landmark = self._db.scalar(

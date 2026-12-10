@@ -268,7 +268,15 @@
   }
 
   function ipTypeLabel(value) {
-    return { literature: "文学", game: "游戏", screen: "影视" }[value] || value;
+    return {
+      literature: "文学",
+      game: "游戏",
+      screen: "影视",
+      anime: "动漫",
+      history: "史韵",
+      music: "音律",
+      folklore: "非遗"
+    }[value] || value;
   }
 
   /* ---------------- 第二步：完善文字 + 相册，提交审核 ---------------- */

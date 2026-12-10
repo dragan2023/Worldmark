@@ -439,16 +439,23 @@ class LandmarkAlbumEditorService:
         return response.content, content_type
 
     def _resolve_providers(self) -> list:
-        """解析图片来源：显式注入优先；默认 Commons（免 Key、自由授权、自带署名元数据）。
-
-        第三方图片搜索暂未接入（原博查客户端已于 2026-10 移除），
-        如后续需要多来源，另接一个实现 ImageSearchResult 协议的提供方即可。
-        """
+        """解析图片来源：显式注入优先；默认多通道组合（Wikimedia Commons + DeepSeek 合规网页找图）。"""
         if self._image_provider is not None:
             return [self._image_provider]
+        from app.integrations.images.deepseek_web_images import DeepSeekWebImageProvider
         from app.integrations.images.wikimedia_commons import WikimediaCommonsImageProvider
 
-        return [WikimediaCommonsImageProvider()]
+        providers: list = [WikimediaCommonsImageProvider()]
+        search_key = self._settings.effective_search_api_key
+        if search_key and search_key.get_secret_value().strip():
+            providers.append(
+                DeepSeekWebImageProvider(
+                    search_key.get_secret_value().strip(),
+                    base_url=self._settings.effective_search_base_url,
+                    trust_env=self._settings.http_trust_env,
+                )
+            )
+        return providers
 
     def _ensure_llm(self) -> DeepSeekClient:
         if self._llm is None:

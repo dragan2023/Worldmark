@@ -12,8 +12,24 @@ from app.web.catalog import _with_thumbnails
 router = APIRouter()
 templates = Jinja2Templates(directory=str(Path(__file__).resolve().parents[1] / "templates"))
 
-IP_TYPE_LABELS = {"literature": "文学", "game": "游戏", "screen": "影视"}
-IP_TYPE_MODULES = {"literature": "literature", "game": "games", "screen": "screen"}
+IP_TYPE_LABELS = {
+    "literature": "文学",
+    "game": "游戏",
+    "screen": "影视",
+    "anime": "动漫",
+    "history": "史韵",
+    "music": "音律",
+    "folklore": "非遗",
+}
+IP_TYPE_MODULES = {
+    "literature": "literature",
+    "game": "games",
+    "screen": "screen",
+    "anime": "anime",
+    "history": "history",
+    "music": "music",
+    "folklore": "folklore",
+}
 
 
 @router.get("/works/{work_id}", response_class=HTMLResponse, include_in_schema=False)

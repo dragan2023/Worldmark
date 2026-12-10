@@ -22,9 +22,10 @@ from app.core.auth import (
 from app.core.config import get_settings
 from app.core.password import hash_password, verify_password
 from app.db.session import get_db
-from app.models.enums import MembershipTier, UserStatus, UserRole
+from app.models.enums import MembershipTier, PassCardSource, UserRole, UserStatus
 from app.models.membership import Membership
 from app.models.user import User
+from app.services.credits_service import CreditsService
 from app.services.permissions import effective_role, permissions_for_role
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -106,6 +107,13 @@ def register(payload: RegisterRequest, response: Response, db: Session = Depends
     try:
         db.flush()
         db.add(Membership(user_id=user.id, tier=MembershipTier.FREE, expires_at=None))
+        # 新用户注册自动获赠 1 张「山河行帖」（1 天 Pro 完整权限 + 30 积分，按需激活）
+        CreditsService(db).grant_pass_card(
+            user.id,
+            source_type=PassCardSource.SIGNUP_GIFT.value,
+            source_ref="welcome",
+            commit=False,
+        )
         db.commit()
     except IntegrityError as exc:
         # 并发注册撞上唯一约束：转成 409 并回滚，避免半写入和 500。

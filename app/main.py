@@ -28,6 +28,7 @@ from app.api.maps import router as maps_router
 from app.api.routes import router as routes_router
 from app.api.admin_routes import router as admin_routes_router
 from app.api.meta import router as meta_router
+from app.api.wallet import router as wallet_router
 from app.web.agent import router as agent_web_router
 from app.web.admin import router as admin_web_router
 from app.web.auth import router as auth_web_router
@@ -41,6 +42,7 @@ from app.web.maps import router as maps_web_router
 from app.web.itineraries import router as itineraries_web_router
 from app.web.routes import router as routes_web_router
 from app.web.search import router as search_web_router
+from app.web.wallet import router as wallet_web_router
 from app.web.works import router as works_web_router
 from app.core.auth import LoginRequired, safe_next_path
 from app.db.session import get_db
@@ -88,6 +90,7 @@ def create_app() -> FastAPI:
     app.include_router(album_web_router)
     app.include_router(api_config_web_router)
     app.include_router(auth_web_router)
+    app.include_router(wallet_web_router)
     app.include_router(admin_web_router)
     app.include_router(meta_router)
     app.include_router(landmarks_router)
@@ -99,6 +102,7 @@ def create_app() -> FastAPI:
     app.include_router(api_config_router)
     app.include_router(admin_routes_router)
     app.include_router(auth_router)
+    app.include_router(wallet_router)
     app.include_router(user_keys_router)
     app.include_router(contributor_router)
     app.include_router(me_contributions_router)

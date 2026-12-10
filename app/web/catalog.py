@@ -23,6 +23,10 @@ MODULES = {
     "literature": (IPType.LITERATURE, "文学地标", "书名"),
     "games": (IPType.GAME, "游戏地标", "游戏名"),
     "screen": (IPType.SCREEN, "影视地标", "影视剧名"),
+    "anime": (IPType.ANIME, "动漫地标", "动漫名"),
+    "history": (IPType.HISTORY, "史韵地标", "典故/人物名"),
+    "music": (IPType.MUSIC, "音律地标", "歌曲/专辑名"),
+    "folklore": (IPType.FOLKLORE, "非遗地标", "非遗/民俗名"),
 }
 _MODULE_BY_TYPE = {ip_type.value: module for module, (ip_type, _, _) in MODULES.items()}
 
@@ -98,6 +102,26 @@ def game_catalog(request: Request, db: Session = Depends(get_db)) -> HTMLRespons
 @router.get("/screen", response_class=HTMLResponse, include_in_schema=False)
 def screen_catalog(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
     return _catalog_page("screen", request, db)
+
+
+@router.get("/anime", response_class=HTMLResponse, include_in_schema=False)
+def anime_catalog(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+    return _catalog_page("anime", request, db)
+
+
+@router.get("/history", response_class=HTMLResponse, include_in_schema=False)
+def history_catalog(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+    return _catalog_page("history", request, db)
+
+
+@router.get("/music", response_class=HTMLResponse, include_in_schema=False)
+def music_catalog(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+    return _catalog_page("music", request, db)
+
+
+@router.get("/folklore", response_class=HTMLResponse, include_in_schema=False)
+def folklore_catalog(request: Request, db: Session = Depends(get_db)) -> HTMLResponse:
+    return _catalog_page("folklore", request, db)
 
 
 @router.get("/landmarks/{landmark_id}", response_class=HTMLResponse, include_in_schema=False)

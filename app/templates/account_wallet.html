@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="/static/css/site.css">
+    <link rel="stylesheet" href="/static/css/catalog.css">
+  </head>
+  <body>
+    {% include "_header.html" %}
+    <main class="catalog-shell detail-shell">
+      <p class="eyebrow">WORLDMARK PASS &amp; CREDITS</p>
+      <h1>山河行帖与积分</h1>
+      <p class="intro">1 张「山河行帖」= 1 天 Pro 会员完整权限（免广告、伴游语音、离线包、PDF 手账）+ 30 积分，支持囤积与叠加激活。</p>
+
+      <section class="detail-section">
+        <h2>当前账户状态</h2>
+        <p>可用积分：<strong>{{ wallet.balance }}</strong>（累计获得 {{ wallet.total_earned }} / 消耗 {{ wallet.total_spent }}）</p>
+        <p>Pro 会员状态：{% if wallet.pro_active %}<strong>生效中</strong>（到期：{{ wallet.pro_expires_at[:16].replace('T', ' ') }} UTC）{% else %}未激活（激活 1 张「山河行帖」立即解锁完整 Pro 体验）{% endif %}</p>
+        <p>卡包可用「山河行帖」：<strong>{{ wallet.available_pass_cards }}</strong> 张</p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+          {% if wallet.available_pass_cards > 0 %}
+          <button type="button" class="primary-btn" id="activate-one">激活 1 张山河行帖</button>
+          {% if wallet.available_pass_cards > 1 %}
+          <button type="button" class="secondary-btn" id="activate-all" data-count="{{ wallet.available_pass_cards }}">叠加激活全部 {{ wallet.available_pass_cards }} 张</button>
+          {% endif %}
+          {% endif %}
+          <a class="secondary-btn" href="/intake">参与共创赚山河行帖 →</a>
+        </div>
+        <p id="wallet-msg" class="card-meta" style="margin-top:8px;"></p>
+      </section>
+
+      <section class="detail-section">
+        <h2>兑换码充值</h2>
+        <form id="redeem-form" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input type="text" id="redeem-code" placeholder="输入 16 位兑换码（如 ABCD-EFGH-2345-6789）" style="min-width:260px;padding:8px 10px;">
+          <button type="submit" class="primary-btn">立即兑换</button>
+        </form>
+      </section>
+
+      <section class="detail-section">
+        <h2>我的「山河行帖」卡包</h2>
+        {% if wallet.pass_cards %}
+        <ul>
+          {% for card in wallet.pass_cards %}
+          <li>
+            <strong>{{ card.card_name }}</strong>（{{ card.pro_days }} 天 Pro + {{ card.credits_amount }} 积分）
+            · 状态：{% if card.status == 'available' %}可用{% elif card.status == 'activated' %}已激活{% else %}已过期{% endif %}
+            · 来源：{% if card.source_type == 'signup_gift' %}新用户迎新礼{% elif card.source_type == 'contribution_reward' %}共创上架奖励{% elif card.source_type == 'redeem_code' %}兑换码{% else %}平台发放{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p>卡包暂空，去「参与共创」录入并上架 1 个文化 IP 地标即可获赠 1 张山河行帖。</p>
+        {% endif %}
+      </section>
+
+      <section class="detail-section">
+        <h2>积分流水</h2>
+        {% if wallet.transactions %}
+        <ul>
+          {% for tx in wallet.transactions %}
+          <li>{{ '+' if tx.delta > 0 else '' }}{{ tx.delta }} 积分（结余 {{ tx.balance_after }}）· {{ tx.note or tx.reason }}</li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p>暂无积分流水记录。</p>
+        {% endif %}
+      </section>
+    </main>
+    {% include "_footer.html" %}
+    <script>
+      (function () {
+        var msg = document.getElementById("wallet-msg");
+        function activate(count) {
+          msg.textContent = "正在激活山河行帖…";
+          fetch("/api/v1/wallet/pass-cards/activate", {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ count: count })
+          }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || "激活失败"); return d; }); })
+            .then(function () { window.location.reload(); })
+            .catch(function (e) { msg.textContent = e.message; });
+        }
+        var btnOne = document.getElementById("activate-one");
+        if (btnOne) btnOne.addEventListener("click", function () { activate(1); });
+        var btnAll = document.getElementById("activate-all");
+        if (btnAll) btnAll.addEventListener("click", function () { activate(Number(btnAll.dataset.count || 1)); });
+        var form = document.getElementById("redeem-form");
+        if (form) {
+          form.addEventListener("submit", function (e) {
+            e.preventDefault();
+            var code = (document.getElementById("redeem-code").value || "").trim();
+            if (!code) return;
+            msg.textContent = "正在核销兑换码…";
+            fetch("/api/v1/wallet/redeem", {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code: code })
+            }).then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || "兑换失败"); return d; }); })
+              .then(function () { window.location.reload(); })
+              .catch(function (e) { msg.textContent = e.message; });
+          });
+        }
+      })();
+    </script>
+  </body>
+</html>

@@ -103,7 +103,7 @@ class KeyResolutionService:
                 secret = SecretStr(user_value)
                 for field in fields:
                     overrides[field] = secret
-            elif role != UserRole.ADMIN:
+            elif role != UserRole.ADMIN and not settings.platform_hosted_keys:
                 for field in fields:
                     overrides[field] = None
         if not overrides:

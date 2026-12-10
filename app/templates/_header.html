@@ -10,6 +10,15 @@
       <a href="/literature"{% if current_path.startswith('/literature') %} aria-current="page"{% endif %}>文学</a>
       <a href="/games"{% if current_path.startswith('/games') %} aria-current="page"{% endif %}>游戏</a>
       <a href="/screen"{% if current_path.startswith('/screen') %} aria-current="page"{% endif %}>影视</a>
+      <details class="nav-more">
+        <summary>更多分类</summary>
+        <div class="nav-more-menu">
+          <a href="/anime"{% if current_path.startswith('/anime') %} aria-current="page"{% endif %}>动漫</a>
+          <a href="/history"{% if current_path.startswith('/history') %} aria-current="page"{% endif %}>史韵</a>
+          <a href="/music"{% if current_path.startswith('/music') %} aria-current="page"{% endif %}>音律</a>
+          <a href="/folklore"{% if current_path.startswith('/folklore') %} aria-current="page"{% endif %}>非遗</a>
+        </div>
+      </details>
       <a href="/search"{% if current_path.startswith('/search') %} aria-current="page"{% endif %}>搜索</a>
       <a href="/maps/literature"{% if current_path.startswith('/maps') %} aria-current="page"{% endif %}>地图</a>
       <a href="/routes"{% if current_path.startswith('/routes') %} aria-current="page"{% endif %}>主题路线</a>
@@ -18,6 +27,7 @@
       <a href="/intake"{% if current_path.startswith('/intake') %} aria-current="page"{% endif %}>参与共创</a>
     </nav>
     <div class="account-area">
+      <a class="auth-link account-link" href="/account/wallet">山河行帖</a>
       <a class="auth-link account-link" href="/contributions">我的贡献</a>
       <a class="auth-link account-link" href="/account/api-keys">个人密钥</a>
       <a class="auth-link admin-only account-link" href="/admin" style="display:none">管理后台</a>

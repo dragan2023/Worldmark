@@ -32,15 +32,15 @@ from app.services.geocoding import GeocodingService
 from app.services.import_landmarks import CandidateRow, LandmarkImportService
 from app.services.search_discovery import SearchDiscoveryService
 
-PARSE_SYSTEM_PROMPT = """你是 IP 地标目录的数据入口助手。用户会给出一段自然语言，通常包含「作品名（书名/游戏名/影视剧名）」与「地标名」。请只输出 JSON 对象：
-{"ip_type": "literature|game|screen", "work_title": "作品规范名", "aliases": "作品别名，逗号分隔，可为空字符串", "landmark_name": "地标名", "landmark_kind": "地标类型（如 古建筑/老街/博物馆/自然景观），可为空字符串", "notes": "补充说明"}
+PARSE_SYSTEM_PROMPT = """你是 IP 地标目录的数据入口助手。用户会给出一段自然语言，通常包含「作品/文化主题名（文学/游戏/影视/动漫/史韵典故/音乐/非遗）」与「地标名」。请只输出 JSON 对象：
+{"ip_type": "literature|game|screen|anime|history|music|folklore", "work_title": "作品规范名", "aliases": "作品别名，逗号分隔，可为空字符串", "landmark_name": "地标名", "landmark_kind": "地标类型（如 古建筑/老街/博物馆/自然景观），可为空字符串", "notes": "补充说明"}
 规则：
-1. ip_type 必须是 literature（文学）、game（游戏）、screen（影视）之一；无法判断时按最可能的类型给出并在 notes 说明。
+1. ip_type 必须是 literature（文学）、game（游戏）、screen（影视）、anime（动漫）、history（史韵：历史人物/诗词典故）、music（音律：歌曲/MV/音乐地标）、folklore（非遗：传统民俗/非遗技艺）之一；无法判断时按最可能的类型给出并在 notes 说明。
 2. 若输入未指明地标名，请选择该作品最具代表性的现实取景地或原型地，并在 notes 中注明「自动选择」。
 3. 只输出 JSON，不要 markdown 或解释文字。"""
 
 COMPOSE_SYSTEM_PROMPT = """你是 IP 地标目录的资深资料编辑。请基于给定的作品、地标与联网检索参考，生成一条候选地标条目，只输出 JSON 对象：
-{"ip_type": "literature|game|screen", "work_title": "作品名", "aliases": "别名，可为空字符串", "landmark_name": "地标名", "landmark_kind": "地标类型", "country_code": "两位 ISO 国家码", "country_name": "国家/地区中文名", "province_name": "省/州，可为空字符串", "city_name": "城市，可为空字符串", "district_name": "区县，可为空字符串", "normalized_address": "完整可地理编码的现实地址", "description": "三段式简介", "transit_text": "交通说明，可为空字符串", "source_url": "来源链接", "source_title": "来源标题", "source_publisher": "来源机构", "source_type": "official|news|encyclopedia|blog|other"}
+{"ip_type": "literature|game|screen|anime|history|music|folklore", "work_title": "作品名", "aliases": "别名，可为空字符串", "landmark_name": "地标名", "landmark_kind": "地标类型", "country_code": "两位 ISO 国家码", "country_name": "国家/地区中文名", "province_name": "省/州，可为空字符串", "city_name": "城市，可为空字符串", "district_name": "区县，可为空字符串", "normalized_address": "完整可地理编码的现实地址", "description": "三段式简介", "transit_text": "交通说明，可为空字符串", "source_url": "来源链接", "source_title": "来源标题", "source_publisher": "来源机构", "source_type": "official|news|encyclopedia|blog|other"}
 硬性规则：
 1. description 必须是原创三段式：第一段「在作品中的重要地位」，第二段「主要出现的情节」，第三段「现实地标介绍」，总长不少于 150 字，用换行分隔三段。
 2. 提供了参考列表时，source_url 必须逐字取自参考列表中的 url，source_title/source_publisher 取自同一条目，source_type 从 official/news/encyclopedia/blog/other 中选择最贴切者；禁止编造列表外的链接。

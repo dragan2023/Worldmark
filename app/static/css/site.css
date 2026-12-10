@@ -411,3 +411,12 @@ body.lightbox-open{overflow:hidden}
   .image-lightbox-nav{width:36px;height:36px;font-size:16px}
   .image-lightbox-bar{font-size:12px;flex-wrap:wrap;gap:8px;justify-content:center;padding-right:48px}
 }
+
+
+/* M2.1 扩展分类收纳下拉 */
+.nav-more { position: relative; display: inline-flex; align-items: center; }
+.nav-more > summary { cursor: pointer; list-style: none; padding: 6px 10px; border-radius: 6px; font-size: 0.92rem; color: inherit; }
+.nav-more > summary::-webkit-details-marker { display: none; }
+.nav-more[open] > summary, .nav-more > summary:hover { background: rgba(0, 0, 0, 0.05); }
+.nav-more-menu { position: absolute; top: 100%; left: 0; min-width: 112px; padding: 6px; margin-top: 4px; background: #fff; border: 1px solid rgba(0, 0, 0, 0.12); border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08); display: flex; flex-direction: column; gap: 2px; z-index: 60; }
+.nav-more-menu a { padding: 6px 10px; border-radius: 6px; white-space: nowrap; }

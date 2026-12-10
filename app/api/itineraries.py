@@ -20,6 +20,13 @@ from app.schemas.itinerary import (
     ItineraryUpdateRequest,
 )
 from app.core.config import get_settings
+from app.models.enums import CreditTransactionReason
+from app.services.credits_service import (
+    COST_ITINERARY_BASIC,
+    COST_ITINERARY_PRO,
+    CreditsService,
+    InsufficientCreditsError,
+)
 from app.services.itinerary_detail_worker import refresh_details
 from app.services.itinerary_exports import ItineraryExportService
 from app.services.itinerary_planner import (
@@ -154,6 +161,40 @@ def _planner(db: Session, member: CurrentMember) -> ItineraryPlannerService:
     return ItineraryPlannerService(db, KeyResolutionService(db).effective_settings(member, get_settings()))
 
 
+def _needs_platform_credits(db: Session, member: CurrentMember) -> bool:
+    """仅当开启平台托管模式、且非管理员、且用户未自配个人 DeepSeek Key 时走积分扣费。"""
+    settings = get_settings()
+    if not settings.platform_hosted_keys:
+        return False
+    from app.services.permissions import normalize_role
+
+    if normalize_role(member.role) == UserRole.ADMIN:
+        return False
+    return KeyResolutionService(db).user_key(_user_id(member), "deepseek") is None
+
+
+def _charge_for_itinerary(db: Session, member: CurrentMember, *, enhanced: bool) -> int:
+    if not _needs_platform_credits(db, member):
+        return 0
+    amount = COST_ITINERARY_PRO if enhanced else COST_ITINERARY_BASIC
+    reason = CreditTransactionReason.ITINERARY_PRO.value if enhanced else CreditTransactionReason.ITINERARY_BASIC.value
+    note = "深度/增强行程规划" if enhanced else "基础行程规划"
+    CreditsService(db).charge_credits(_user_id(member), amount, reason=reason, ref_type="itinerary", note=note)
+    return amount
+
+
+def _credits_error_detail(exc: InsufficientCreditsError) -> dict[str, object]:
+    return {
+        "code": "insufficient_credits",
+        "message": str(exc),
+        "required": exc.required,
+        "balance": exc.balance,
+        "available_pass_cards": exc.available_cards,
+        "wallet_url": "/account/wallet",
+        "intake_url": "/intake",
+    }
+
+
 def _sse_event(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
@@ -215,11 +256,22 @@ def create_itinerary_stream(
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """SSE 流式推送基础行程生成的阶段进度与最终结果。"""
+    try:
+        charged = _charge_for_itinerary(db, member, enhanced=False)
+    except InsufficientCreditsError as exc:
+        raise HTTPException(status_code=402, detail=_credits_error_detail(exc)) from exc
     planner = _planner(db, member)
     user_id = _user_id(member)
-    return _stream_itinerary_action(
-        lambda emit: _response(planner.create(user_id, payload, on_progress=emit))
-    )
+
+    def run(emit):
+        try:
+            return _response(planner.create(user_id, payload, on_progress=emit))
+        except Exception:
+            if charged > 0:
+                CreditsService(db).refund_credits(user_id, charged, ref_type="itinerary", note="基础行程生成失败自动退还")
+            raise
+
+    return _stream_itinerary_action(run)
 
 
 @router.post("/finalize/stream", dependencies=[Depends(require_role(UserRole.LEVEL1))])
@@ -230,11 +282,20 @@ def finalize_itinerary_stream(
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """SSE 流式推送外部增强行程的阶段进度与最终结果。"""
+    try:
+        charged = _charge_for_itinerary(db, member, enhanced=True)
+    except InsufficientCreditsError as exc:
+        raise HTTPException(status_code=402, detail=_credits_error_detail(exc)) from exc
     planner = _planner(db, member)
     user_id = _user_id(member)
 
     def run(emit):
-        itinerary = planner.finalize(user_id, payload, on_progress=emit)
+        try:
+            itinerary = planner.finalize(user_id, payload, on_progress=emit)
+        except Exception:
+            if charged > 0:
+                CreditsService(db).refund_credits(user_id, charged, ref_type="itinerary", note="深度行程增强失败自动退还")
+            raise
         if (itinerary.budget_summary or {}).get("detail_status") == "pending":
             background_tasks.add_task(refresh_details, user_id, itinerary.id)
         return _response(itinerary)
@@ -249,9 +310,19 @@ def create_itinerary(
     db: Session = Depends(get_db),
 ) -> ItineraryResponse:
     try:
+        charged = _charge_for_itinerary(db, member, enhanced=False)
+    except InsufficientCreditsError as exc:
+        raise HTTPException(status_code=402, detail=_credits_error_detail(exc)) from exc
+    try:
         itinerary = _planner(db, member).create(_user_id(member), payload)
     except ItineraryValidationError as exc:
+        if charged > 0:
+            CreditsService(db).refund_credits(_user_id(member), charged, ref_type="itinerary", note="基础行程参数校验失败自动退还")
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        if charged > 0:
+            CreditsService(db).refund_credits(_user_id(member), charged, ref_type="itinerary", note="基础行程生成异常自动退还")
+        raise
     return _response(itinerary)
 
 
@@ -263,8 +334,14 @@ def finalize_itinerary(
     db: Session = Depends(get_db),
 ) -> ItineraryResponse:
     try:
+        charged = _charge_for_itinerary(db, member, enhanced=True)
+    except InsufficientCreditsError as exc:
+        raise HTTPException(status_code=402, detail=_credits_error_detail(exc)) from exc
+    try:
         itinerary = _planner(db, member).finalize(_user_id(member), payload)
     except EnhancementUnavailable as exc:
+        if charged > 0:
+            CreditsService(db).refund_credits(_user_id(member), charged, ref_type="itinerary", note="外部增强不可用自动退还")
         raise HTTPException(
             status_code=422,
             detail={
@@ -276,7 +353,13 @@ def finalize_itinerary(
             },
         ) from exc
     except ItineraryValidationError as exc:
+        if charged > 0:
+            CreditsService(db).refund_credits(_user_id(member), charged, ref_type="itinerary", note="增强行程校验失败自动退还")
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except Exception:
+        if charged > 0:
+            CreditsService(db).refund_credits(_user_id(member), charged, ref_type="itinerary", note="增强行程生成异常自动退还")
+        raise
     if (itinerary.budget_summary or {}).get("detail_status") == "pending":
         # 先返回行程，价格/大交通/住宿在后台补全，页面轮询状态后自动刷新
         background_tasks.add_task(refresh_details, _user_id(member), itinerary.id)
