@@ -79,8 +79,8 @@ def get_album_editor(
     settings: Settings = Depends(get_settings),
     storage_root: Path = Depends(get_album_storage_root),
 ) -> LandmarkAlbumEditorService:
-    """装配编辑器服务（密钥按用户隔离）；测试通过 dependency_overrides 注入替身。"""
-    effective = KeyResolutionService(db).effective_settings(member, settings)
+    """装配编辑器服务（共创相册 AI 找图全员共享平台内置 API，用户自配 Key 优先）。"""
+    effective = KeyResolutionService(db).cocreate_effective_settings(member, settings)
     return LandmarkAlbumEditorService(db, storage_root, settings=effective)
 
 

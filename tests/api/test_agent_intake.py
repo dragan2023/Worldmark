@@ -19,9 +19,11 @@ class StubAgent:
         self._outcome = outcome
         self._error = error
         self.received = None
+        self.received_ip_type = None
 
-    def intake(self, text, *, on_step=None):
+    def intake(self, text, *, ip_type_override=None, on_step=None):
         self.received = text
+        self.received_ip_type = ip_type_override
         if self._error is not None:
             raise self._error
         if on_step is not None and self._outcome is not None:
@@ -168,3 +170,59 @@ def test_intake_stream_emits_step_and_result_sse_events(client, app, db_session)
     assert '"name": "parse"' in response.text
     assert "event: result" in response.text
     assert '"landmark_id": 7' in response.text
+
+
+def test_cocreate_shares_platform_keys_for_regular_member(db_session):
+    from app.core.auth import CurrentMember
+    from app.core.config import Settings
+    from app.models.enums import UserRole
+    from app.services.key_resolution import KeyResolutionService
+    from tests.factories import create_member
+
+    member = create_member(db_session, MembershipTier.FREE)
+    db_session.commit()
+    sys_settings = Settings(deepseek_api_key="sk-platform-key", amap_web_service_api_key="amap-platform-key")
+    cur = CurrentMember(user_id=member.id, tier=MembershipTier.FREE, role=UserRole.LEVEL2)
+
+    effective = KeyResolutionService(db_session).cocreate_effective_settings(cur, sys_settings)
+    assert effective.deepseek_api_key is not None
+    assert effective.deepseek_api_key.get_secret_value() == "sk-platform-key"
+    assert effective.amap_web_service_api_key is not None
+    assert effective.amap_web_service_api_key.get_secret_value() == "amap-platform-key"
+
+
+def test_intake_forwards_explicit_ip_type_and_enforces_daily_limit(client, app, db_session):
+    from app.models.contribution import LandmarkContribution
+    from tests.factories import create_member
+
+    member = create_member(db_session, MembershipTier.FREE)
+    db_session.commit()
+    headers = {"Authorization": f"Bearer {create_access_token(member.id)}"}
+    stub = StubAgent(outcome=_outcome())
+    app.dependency_overrides[get_intake_agent] = lambda: stub
+
+    res = client.post(
+        "/api/v1/agent/landmarks/intake",
+        json={"input": "长安三万里 曲江池", "ip_type": "anime"},
+        headers=headers,
+    )
+    assert res.status_code == 200
+    assert stub.received_ip_type == "anime"
+
+    quota = client.get("/api/v1/agent/landmarks/intake/quota", headers=headers).json()
+    assert quota["used"] == 1
+    assert quota["remaining"] == 4
+
+    # 补足到当日 5 次后，第 6 次触发 429 频控
+    for idx in range(4):
+        db_session.add(
+            LandmarkContribution(landmark_id=100 + idx, contributor_name=member.username, contributor_user_id=member.id)
+        )
+    db_session.commit()
+
+    blocked = client.post(
+        "/api/v1/agent/landmarks/intake",
+        json={"input": "第六次提交测试", "ip_type": "history"},
+        headers=headers,
+    )
+    assert blocked.status_code == 429

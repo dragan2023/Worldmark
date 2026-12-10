@@ -109,3 +109,18 @@ class KeyResolutionService:
         if not overrides:
             return settings
         return settings.model_copy(update=overrides)
+
+    def cocreate_effective_settings(self, member, settings: Settings) -> Settings:
+        """共创专属密钥解析：用户自配优先，未自配时全员（含普通与会员）免费共享平台内置 Key。"""
+        if member.user_id is None:
+            return settings
+        overrides: dict[str, SecretStr | None] = {}
+        for provider, fields in PROVIDER_FIELDS.items():
+            user_value = self.user_key(member.user_id, provider)
+            if user_value:
+                secret = SecretStr(user_value)
+                for field in fields:
+                    overrides[field] = secret
+        if not overrides:
+            return settings
+        return settings.model_copy(update=overrides)

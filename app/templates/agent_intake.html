@@ -12,21 +12,41 @@
 
       <section id="intake-start">
         <p class="page-lead">
-          用一句话描述「作品 + 地标」，例如 <em>「《黑神话：悟空》 小西天」</em>或<em>「金庸《射雕英雄传》 华山」</em>。
-          AI 会解析你的输入、联网核实现实资料、生成三段式简介并补全坐标；随后在<strong>同一页</strong>完善文字、
-          上传或检索相册图片，一次性提交管理员审核。审核通过并发布后，账号会自动升级为一级贡献者，可生成个性化行程。
+          用一句话描述「作品/文化主题 + 地标」，例如 <em>「《黑神话：悟空》 小西天」</em>或<em>「《长安三万里》 曲江池」</em>。
+          <strong>平台免费提供 AI 分析与找图能力，无需自备密钥</strong>；审核通过并上架后，系统将自动向你的卡包发放
+          <em>1 张「山河行帖」（1 天 Pro 完整权限 + 30 积分）</em>，可囤积叠加使用。
         </p>
         <form id="intake-form" class="intake-form">
+          <div class="intake-type-group" role="radiogroup" aria-label="选择所属门类">
+            <span class="intake-label">所属门类</span>
+            <div class="intake-type-chips" id="intake-type-chips">
+              <button type="button" class="type-chip is-active" data-ip-type="">AI 自动识别</button>
+              <button type="button" class="type-chip" data-ip-type="literature">文学</button>
+              <button type="button" class="type-chip" data-ip-type="game">游戏</button>
+              <button type="button" class="type-chip" data-ip-type="screen">影视</button>
+              <button type="button" class="type-chip" data-ip-type="anime">动漫</button>
+              <button type="button" class="type-chip" data-ip-type="history">史韵</button>
+              <button type="button" class="type-chip" data-ip-type="music">音律</button>
+              <button type="button" class="type-chip" data-ip-type="folklore">非遗</button>
+            </div>
+          </div>
           <label class="intake-label" for="intake-input">作品与地标</label>
           <textarea id="intake-input" name="input" rows="3" maxlength="500" required
             placeholder="例如：《黑神话：悟空》 小西天&#10;也可只写作品名，AI 会选择其最具代表性的现实地标"></textarea>
+          <div id="intake-duplicate-hint" class="intake-dup-hint hidden" aria-live="polite"></div>
           <div class="intake-examples">
             <span>试试：</span>
-            <button type="button" class="example-chip">《黑神话：悟空》 小西天</button>
-            <button type="button" class="example-chip">《情书》 小樽运河</button>
-            <button type="button" class="example-chip">《狂飙》 江门长堤历史街区</button>
+            <button type="button" class="example-chip" data-ip-type="game">《黑神话：悟空》 小西天</button>
+            <button type="button" class="example-chip" data-ip-type="screen">《情书》 小樽运河</button>
+            <button type="button" class="example-chip" data-ip-type="anime">《长安三万里》 曲江池</button>
+            <button type="button" class="example-chip" data-ip-type="history">李白《望庐山瀑布》 庐山秀峰</button>
+            <button type="button" class="example-chip" data-ip-type="music">《成都》 玉林路小酒馆</button>
+            <button type="button" class="example-chip" data-ip-type="folklore">景德镇手工制瓷 御窑厂</button>
           </div>
-          <button id="intake-submit" class="primary-button" type="submit">AI 分析并生成候选条目</button>
+          <div class="intake-submit-row">
+            <button id="intake-submit" class="primary-button" type="submit">AI 分析并生成候选条目</button>
+            <span id="intake-quota-hint" class="intake-quota-hint"></span>
+          </div>
           <p id="intake-status" class="intake-status" role="status"></p>
           <p id="intake-error" class="form-error" role="alert"></p>
         </form>
@@ -44,6 +64,17 @@
           <h3 class="review-section-title">文字内容</h3>
           <form id="review-form" class="content-form">
             <label>地标名称<input id="review-name" type="text" maxlength="255" required></label>
+            <label>所属门类
+              <select id="review-ip-type">
+                <option value="literature">文学</option>
+                <option value="game">游戏</option>
+                <option value="screen">影视</option>
+                <option value="anime">动漫</option>
+                <option value="history">史韵</option>
+                <option value="music">音律</option>
+                <option value="folklore">非遗</option>
+              </select>
+            </label>
             <label>简介<textarea id="review-description" rows="8" maxlength="20000" required></textarea></label>
             <label>交通信息<input id="review-transit" type="text" maxlength="4000"></label>
             <label>地标类型（选填，如 古建筑 / 街区 / 自然景观）<input id="review-kind" type="text" maxlength="100"></label>
@@ -70,7 +101,9 @@
           <label class="review-skip-photos"><input id="review-skip-photos" type="checkbox"> 暂无可用图片，仅提交文字内容（管理员可能要求补充）</label>
           <div class="review-buttons">
             <button id="review-submit" class="primary-button" type="button">提交审核</button>
+            <a class="ghost-button" href="/account/wallet">查看我的山河行帖</a>
             <a class="ghost-button" href="/contributions">我的共创记录</a>
+            <a class="ghost-button hidden" id="review-another" href="/intake">继续共创下一个</a>
           </div>
           <p id="review-status" class="intake-status" role="status"></p>
           <p id="review-error" class="form-error" role="alert"></p>

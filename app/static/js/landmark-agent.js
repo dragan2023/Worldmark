@@ -29,14 +29,21 @@
   var reviewMeta = document.getElementById("review-meta");
   var reviewForm = document.getElementById("review-form");
   var nameInput = document.getElementById("review-name");
+  var ipTypeSelect = document.getElementById("review-ip-type");
   var descInput = document.getElementById("review-description");
   var transitInput = document.getElementById("review-transit");
   var kindInput = document.getElementById("review-kind");
   var skipPhotos = document.getElementById("review-skip-photos");
   var reviewSubmit = document.getElementById("review-submit");
+  var reviewAnother = document.getElementById("review-another");
   var reviewStatus = document.getElementById("review-status");
   var reviewError = document.getElementById("review-error");
   var workspaceRoot = document.querySelector("[data-album-workspace]");
+  var dupHintEl = document.getElementById("intake-duplicate-hint");
+  var quotaHintEl = document.getElementById("intake-quota-hint");
+
+  var selectedIpType = "";
+  var dupTimer = null;
 
   var landmarkId = null;
   var workspace = null;
@@ -72,20 +79,90 @@
     });
   }
 
-  /* ---------------- 第一步：AI 生成 ---------------- */
+  /* ---------------- 第一步：门类选择、防重预检、额度展示与 AI 生成 ---------------- */
+
+  function refreshQuotaHint() {
+    if (!quotaHintEl) return;
+    fetch("/api/v1/agent/landmarks/intake/quota", { credentials: "same-origin" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (q) {
+        if (!q) return;
+        quotaHintEl.textContent = q.unlimited
+          ? "管理员不限每日共创次数"
+          : "今日免费 AI 共创剩余 " + q.remaining + "/" + q.limit + " 次";
+      })
+      .catch(function () {});
+  }
+  refreshQuotaHint();
+
+  document.querySelectorAll(".type-chip").forEach(function (chip) {
+    chip.addEventListener("click", function () {
+      selectedIpType = chip.dataset.ipType || "";
+      document.querySelectorAll(".type-chip").forEach(function (other) {
+        other.classList.toggle("is-active", other === chip);
+      });
+    });
+  });
 
   document.querySelectorAll(".example-chip").forEach(function (chip) {
     chip.addEventListener("click", function () {
       input.value = chip.textContent.trim();
+      var exampleType = chip.dataset.ipType || "";
+      if (exampleType) {
+        selectedIpType = exampleType;
+        document.querySelectorAll(".type-chip").forEach(function (t) {
+          t.classList.toggle("is-active", (t.dataset.ipType || "") === exampleType);
+        });
+      }
       input.focus();
+      scheduleDuplicateCheck(input.value);
     });
   });
 
-  function consumeIntakeStream(text, onStep) {
+  function scheduleDuplicateCheck(raw) {
+    if (!dupHintEl) return;
+    if (dupTimer) clearTimeout(dupTimer);
+    var q = (raw || "").trim();
+    if (q.length < 2) {
+      dupHintEl.classList.add("hidden");
+      dupHintEl.textContent = "";
+      return;
+    }
+    dupTimer = setTimeout(function () {
+      fetch("/api/v1/landmarks?query=" + encodeURIComponent(q) + "&page_size=3")
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (data) {
+          var items = (data && data.items) || [];
+          if (!items.length) {
+            dupHintEl.classList.add("hidden");
+            dupHintEl.textContent = "";
+            return;
+          }
+          dupHintEl.classList.remove("hidden");
+          dupHintEl.textContent = "库内已有相似地标（请核对避免重复提交）：";
+          items.forEach(function (item) {
+            var a = el("a", null, "《" + item.work_title + "》" + item.name);
+            a.href = "/landmarks/" + item.id;
+            a.target = "_blank";
+            a.rel = "noopener";
+            dupHintEl.appendChild(a);
+          });
+        })
+        .catch(function () {});
+    }, 450);
+  }
+
+  if (input) {
+    input.addEventListener("input", function () { scheduleDuplicateCheck(input.value); });
+  }
+
+  function consumeIntakeStream(text, ipType, onStep) {
+    var payloadBody = { input: text };
+    if (ipType) payloadBody.ip_type = ipType;
     return fetch("/api/v1/agent/landmarks/intake/stream", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({ input: text })
+      body: JSON.stringify(payloadBody)
     }).then(function (response) {
       if (!response.ok) {
         return response.json().catch(function () { return {}; }).then(function (data) {
@@ -99,7 +176,7 @@
         });
       }
       if (!response.body || !response.body.getReader) {
-        return request("POST", "/api/v1/agent/landmarks/intake", { input: text });
+        return request("POST", "/api/v1/agent/landmarks/intake", payloadBody);
       }
       var reader = response.body.getReader();
       var decoder = new TextDecoder("utf-8");
@@ -165,7 +242,7 @@
       statusEl.classList.add("is-busy");
       var finishedSteps = [];
 
-      consumeIntakeStream(text, function (step) {
+      consumeIntakeStream(text, selectedIpType, function (step) {
         var label = STEP_LABELS[step.name] || step.name;
         var state = STEP_STATUS_LABELS[step.status] || step.status;
         finishedSteps.push(label + "（" + state + "）");
@@ -174,11 +251,13 @@
         .then(function (data) {
           statusEl.textContent = "";
           statusEl.classList.remove("is-busy");
+          refreshQuotaHint();
           renderResult(data);
           openReview(data.landmark_id, {
             title: data.landmark_name,
             meta: "《" + data.work_title + "》 · " + ipTypeLabel(data.ip_type) + (data.address ? " · " + data.address : ""),
             name: data.landmark_name,
+            ip_type: data.ip_type,
             description: data.description,
             transit: "",
             kind: ""
@@ -188,10 +267,7 @@
           statusEl.textContent = "";
           statusEl.classList.remove("is-busy");
           if (error.status === 503) {
-            errorEl.textContent = error.message + " ";
-            var link = el("a", null, "前往个人密钥页");
-            link.href = "/account/api-keys";
-            errorEl.appendChild(link);
+            errorEl.textContent = "平台 AI 共创服务暂时繁忙或暂未就绪，请稍后重试。";
           } else {
             errorEl.textContent = error.message;
           }
@@ -288,6 +364,7 @@
     reviewTitle.textContent = "完善并提交审核";
     reviewMeta.textContent = preset.meta || "";
     nameInput.value = preset.name || "";
+    if (ipTypeSelect && preset.ip_type) ipTypeSelect.value = preset.ip_type;
     descInput.value = preset.description || "";
     transitInput.value = preset.transit || "";
     kindInput.value = preset.kind || "";
@@ -316,6 +393,7 @@
               ? "当前状态：已驳回 · 修改后可重新提交"
               : "当前状态：待审核 · 可继续完善后重新提交",
           name: data.name,
+          ip_type: data.ip_type,
           description: data.description,
           transit: data.transit_text,
           kind: data.landmark_kind
@@ -330,12 +408,16 @@
   }
 
   function saveContent() {
-    return request("PATCH", "/api/v1/landmarks/" + landmarkId + "/content", {
+    var payload = {
       name: nameInput.value.trim(),
       description: descInput.value.trim(),
       transit_text: transitInput.value.trim(),
       landmark_kind: kindInput.value.trim()
-    }).catch(function (error) {
+    };
+    if (ipTypeSelect && ipTypeSelect.value) {
+      payload.ip_type = ipTypeSelect.value;
+    }
+    return request("PATCH", "/api/v1/landmarks/" + landmarkId + "/content", payload).catch(function (error) {
       // 内容未改动时后端返回 422「没有需要修改的内容」，不算失败
       if (error.status === 422 && error.message.indexOf("没有需要修改") !== -1) return null;
       throw error;
@@ -382,10 +464,12 @@
           if (albumResult && albumResult.pending_count) {
             lines.push("相册 " + albumResult.pending_count + " 张待管理员审核；");
           }
-          lines.push("审核通过后条目与相册才会公开，可在「我的共创记录」查看进度与反馈。");
+          lines.push("审核通过并上架后，1 张「山河行帖」（1 天 Pro + 30 积分）将自动发放至你的卡包！");
           reviewStatus.textContent = lines.join("");
           reviewSubmit.textContent = "已提交审核";
+          if (reviewAnother) reviewAnother.classList.remove("hidden");
           if (skipPhotos) skipPhotos.disabled = true;
+          if (ipTypeSelect) ipTypeSelect.disabled = true;
           nameInput.readOnly = true;
           descInput.readOnly = true;
           transitInput.readOnly = true;

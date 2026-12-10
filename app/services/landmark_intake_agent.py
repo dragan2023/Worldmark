@@ -116,7 +116,7 @@ class LandmarkIntakeAgent:
             key = self._settings.deepseek_api_key
             if not key or not key.get_secret_value().strip():
                 raise LandmarkIntakeUnavailable(
-                    "未配置 LLM API Key（DEEPSEEK_API_KEY），请先在「API 配置」页填写后再使用一键入库。"
+                    "平台 AI 共创服务暂未就绪（未配置内置 LLM Key），请稍后再试或联系管理员。"
                 )
             self._llm = DeepSeekClient(
                 key.get_secret_value().strip(),
@@ -154,6 +154,7 @@ class LandmarkIntakeAgent:
         self,
         raw_input: str,
         *,
+        ip_type_override: str | None = None,
         on_step: Callable[[IntakeStep], None] | None = None,
     ) -> IntakeOutcome:
         text = (raw_input or "").strip()
@@ -172,21 +173,24 @@ class LandmarkIntakeAgent:
                 on_step(step)
 
         # 1) 解析意图
+        user_prompt = f"用户输入：{text}"
+        if ip_type_override:
+            user_prompt += f"\n用户已显式指定所属门类：{ip_type_override}（请务必保持该 ip_type）。"
         try:
             parsed = llm.generate_json(
                 [
                     {"role": "system", "content": PARSE_SYSTEM_PROMPT},
-                    {"role": "user", "content": f"用户输入：{text}"},
+                    {"role": "user", "content": user_prompt},
                 ]
             )
         except Exception as exc:  # DeepSeekClientError / Configuration
             raise LandmarkIntakeUnavailable(f"AI 分析失败：{exc}") from exc
-        ip_type = str(parsed.get("ip_type") or "").strip()
+        ip_type = (ip_type_override or str(parsed.get("ip_type") or "")).strip()
         try:
             ip_type_enum = IPType(ip_type)
         except ValueError as exc:
             raise LandmarkIntakeError(
-                f"无法识别作品类型（得到：{ip_type or '空'}）。请确认输入的是书名/游戏名/影视剧名。"
+                f"无法识别作品类型（得到：{ip_type or '空'}）。请在上方手动选择所属门类后重试。"
             ) from exc
         work_title = str(parsed.get("work_title") or "").strip()
         landmark_name = str(parsed.get("landmark_name") or "").strip()

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import CurrentMember, require_member
 from app.db.session import get_db
+from app.models.enums import IPType
 from app.models.user import User
 from app.services.landmark_access import LandmarkAccessError, get_landmark_for_edit
 from app.services.landmark_input import LandmarkInputError, apply_landmark_updates
@@ -32,6 +33,7 @@ class LandmarkContentUpdate(BaseModel):
     description: str | None = Field(default=None, min_length=1, max_length=20000)
     transit_text: str | None = Field(default=None, max_length=4000)
     landmark_kind: str | None = Field(default=None, max_length=100)
+    ip_type: str | None = Field(default=None, max_length=20)
 
 
 @router.get("/{landmark_id}/content")
@@ -49,6 +51,7 @@ def get_landmark_content(
     return {
         "id": landmark.id,
         "name": landmark.name,
+        "ip_type": landmark.ip_work.ip_type.value if landmark.ip_work else None,
         "description": landmark.description,
         "transit_text": landmark.transit_text,
         "landmark_kind": landmark.landmark_kind,
@@ -78,6 +81,15 @@ def update_landmark_content(
     except LandmarkInputError as exc:
         db.rollback()
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if payload.ip_type is not None and landmark.ip_work is not None:
+        try:
+            target_type = IPType(payload.ip_type.strip().lower())
+        except ValueError as exc:
+            db.rollback()
+            raise HTTPException(status_code=422, detail=f"不支持的门类：{payload.ip_type}") from exc
+        if landmark.ip_work.ip_type != target_type:
+            landmark.ip_work.ip_type = target_type
+            changed.append("ip_type")
     if not changed:
         raise HTTPException(status_code=422, detail="没有需要修改的内容。")
 

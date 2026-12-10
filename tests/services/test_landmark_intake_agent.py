@@ -196,7 +196,7 @@ def test_short_description_is_rejected(db_session):
 
 
 def test_unrecognized_ip_type_is_rejected(db_session):
-    parse = {"ip_type": "music", "work_title": "某专辑", "aliases": "", "landmark_name": "某地", "notes": ""}
+    parse = {"ip_type": "unknown_category", "work_title": "某专辑", "aliases": "", "landmark_name": "某地", "notes": ""}
     with pytest.raises(LandmarkIntakeError, match="作品类型"):
         build_agent(db_session, parse=parse).intake("某专辑 某地")
 

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 import json
 import queue
 import threading
@@ -13,12 +14,14 @@ import threading
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.auth import CurrentMember, require_member
 from app.core.config import Settings, get_settings
 from app.db.session import get_db
 from app.models.contribution import LandmarkContribution
+from app.models.enums import IPType, UserRole
 from app.models.user import User
 from app.services.landmark_intake_agent import (
     LandmarkIntakeAgent,
@@ -27,14 +30,61 @@ from app.services.landmark_intake_agent import (
     LandmarkIntakeUnavailable,
 )
 from app.services.key_resolution import KeyResolutionService
+from app.services.permissions import normalize_role
 
 router = APIRouter(prefix="/api/v1/agent", tags=["agent"])
 
+# 非管理员用户每日免费 AI 共创次数上限（防恶意刷接口，管理员不限）
+DAILY_COCREATE_LIMIT = 5
+
 
 class LandmarkIntakeRequest(BaseModel):
-    """自然语言输入：作品名 + 地标名。"""
+    """自然语言输入：作品名 + 地标名，可选显式指定所属门类。"""
 
     input: str = Field(min_length=2, max_length=500, examples=["黑神话悟空 小西天"])
+    ip_type: str | None = Field(default=None, max_length=20)
+
+
+def _daily_intake_usage(db: Session, member: CurrentMember) -> dict[str, object]:
+    is_admin = normalize_role(member.role) == UserRole.ADMIN
+    since = datetime.now(UTC) - timedelta(hours=24)
+    used = int(
+        db.scalar(
+            select(func.count())
+            .select_from(LandmarkContribution)
+            .where(
+                LandmarkContribution.contributor_user_id == member.user_id,
+                LandmarkContribution.created_at >= since,
+            )
+        )
+        or 0
+    )
+    remaining = None if is_admin else max(0, DAILY_COCREATE_LIMIT - used)
+    return {
+        "limit": None if is_admin else DAILY_COCREATE_LIMIT,
+        "used": used,
+        "remaining": remaining,
+        "unlimited": is_admin,
+    }
+
+
+def _check_daily_quota(db: Session, member: CurrentMember) -> None:
+    quota = _daily_intake_usage(db, member)
+    if not quota["unlimited"] and (quota["remaining"] or 0) <= 0:
+        raise HTTPException(
+            status_code=429,
+            detail=f"今日免费 AI 共创次数已达上限（{DAILY_COCREATE_LIMIT} 次/24 小时），明天再来继续共创吧！",
+        )
+
+
+def _validate_ip_type(raw: str | None) -> str | None:
+    value = (raw or "").strip().lower()
+    if not value:
+        return None
+    try:
+        return IPType(value).value
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"不支持的门类：{value}") from exc
 
 
 def get_intake_agent(
@@ -42,9 +92,17 @@ def get_intake_agent(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> LandmarkIntakeAgent:
-    """装配默认 Agent（密钥按用户隔离）；测试通过 dependency_overrides 注入替身。"""
-    effective = KeyResolutionService(db).effective_settings(member, settings)
+    """装配共创 Agent（全员免费共享平台内置 API，自配个人 Key 时仍优先个人 Key）。"""
+    effective = KeyResolutionService(db).cocreate_effective_settings(member, settings)
     return LandmarkIntakeAgent(db, effective)
+
+
+@router.get("/landmarks/intake/quota")
+def intake_quota(
+    member: CurrentMember = Depends(require_member),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    return _daily_intake_usage(db, member)
 
 
 def _record_contribution_and_build_response(
@@ -96,8 +154,10 @@ def intake_landmark(
     agent: LandmarkIntakeAgent = Depends(get_intake_agent),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
+    _check_daily_quota(db, member)
+    ip_type_override = _validate_ip_type(payload.ip_type)
     try:
-        outcome = agent.intake(payload.input)
+        outcome = agent.intake(payload.input, ip_type_override=ip_type_override)
     except LandmarkIntakeUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except LandmarkIntakeDuplicate as exc:
@@ -116,12 +176,15 @@ def intake_landmark_stream(
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """SSE 流式推送一键入库各阶段进度（step）与最终结果（result/error）。"""
+    _check_daily_quota(db, member)
+    ip_type_override = _validate_ip_type(payload.ip_type)
     events: queue.Queue[tuple[str, dict[str, object]] | None] = queue.Queue()
 
     def worker() -> None:
         try:
             outcome = agent.intake(
                 payload.input,
+                ip_type_override=ip_type_override,
                 on_step=lambda step: events.put(
                     ("step", {"name": step.name, "status": step.status, "detail": step.detail})
                 ),

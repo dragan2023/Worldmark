@@ -63,3 +63,16 @@
 }
 .result-actions .primary-button:hover{background:#9a2f23}
 .result-actions .ghost-button{border:1.5px solid var(--indigo);color:var(--indigo);border-radius:8px;padding:8px 18px}
+
+/* 共创门类选择、防重提示与额度提示 */
+.intake-type-group{display:grid;gap:8px}
+.intake-type-chips{display:flex;gap:8px;flex-wrap:wrap}
+.type-chip{font-size:13px;padding:5px 14px;border-radius:999px;border:1px solid var(--line2);background:var(--paper3);color:var(--ink2);cursor:pointer;transition:.15s}
+.type-chip:hover{border-color:var(--cinnabar);color:var(--cinnabar)}
+.type-chip.is-active{background:var(--cinnabar);border-color:var(--cinnabar);color:var(--paper2);font-weight:700}
+.intake-submit-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+.intake-quota-hint{font-size:13px;color:var(--muted)}
+.intake-dup-hint{font-size:13px;padding:10px 14px;border-radius:8px;background:rgba(169,129,47,.12);border:1px solid rgba(169,129,47,.42);color:var(--ink2)}
+.intake-dup-hint.hidden{display:none}
+.intake-dup-hint a{color:var(--indigo);font-weight:600;margin-left:6px;text-decoration:underline}
+#review-ip-type{padding:9px 12px;border:1.5px solid var(--line2);border-radius:8px;background:var(--paper3);color:var(--ink);font-size:14px}
