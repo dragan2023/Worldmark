@@ -50,7 +50,7 @@ def test_premium_member_can_open_map_html_without_coordinates_in_source(client, 
 def test_map_page_reports_missing_tile_configuration(client, app, db_session):
     create_landmark(db_session)
     member = create_member(db_session, MembershipTier.LITE)
-    settings = Settings(map_tile_url=None)
+    settings = Settings(map_tile_url=None, amap_js_api_key=None, tianditu_tk=None)
     app.dependency_overrides[get_settings] = lambda: settings
     client.cookies.set("ip_landmark_access_token", create_access_token(member.id, settings))
 

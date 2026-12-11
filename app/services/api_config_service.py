@@ -152,6 +152,67 @@ CLIENT_SPECS: tuple[ApiClientSpec, ...] = (
         note="未配置时坐标解析回退 OpenStreetMap Nominatim，境内精度可能下降。",
     ),
     ApiClientSpec(
+        id="amap_js",
+        name="高德地图 Web 端（JS API）",
+        vendor="高德开放平台",
+        purpose="前端境内交互式地图渲染、自定义底图样式与服务端安全代理转发（/_AMapService）。",
+        features=("境内交互地图", "真实道路折线展示", "安全密钥代理"),
+        fields=(
+            ConfigField(
+                env="AMAP_JS_API_KEY",
+                label="Web 端 (JS API) Key",
+                secret=True,
+                placeholder="在高德控制台申请 Web 端 (JS API) Key",
+                hint="用于前端加载高德 JS API 2.0，需与下方安全密钥配套使用。",
+            ),
+            ConfigField(
+                env="AMAP_JS_SECURITY_CODE",
+                label="安全密钥 (jscode)",
+                secret=True,
+                placeholder="高德控制台生成的安全密钥",
+                hint="仅保存在服务端并通过 /_AMapService 代理注入，绝不下发到浏览器。",
+            ),
+            ConfigField(
+                env="AMAP_CUSTOM_MAP_STYLE_ID",
+                label="自定义样式 ID",
+                secret=False,
+                placeholder="amap://styles/whitesmoke",
+                hint="高德标准或自定义底图样式标识。",
+            ),
+            ConfigField(
+                env="AMAP_ENABLE_OVERSEA",
+                label="启用高德海外底图",
+                secret=False,
+                placeholder="false",
+                hint="设为 true/false，控制是否在境外场景启用高德海外底图。",
+            ),
+        ),
+        apply_url="https://console.amap.com/dev/key/app",
+        docs_url="https://lbs.amap.com/api/javascript-api-v2/guide/abc/jscode",
+        requirement="recommended",
+        note="推荐与高德 Web 服务 Key 配合使用；安全密钥仅由后端代理注入。",
+    ),
+    ApiClientSpec(
+        id="tianditu",
+        name="国家天地图（境外/全球合规底图）",
+        vendor="国家地理信息公共服务平台",
+        purpose="为境外及全球视角提供合规底图瓦片与地理标注服务。",
+        features=("境外合规底图", "全球地标展示"),
+        fields=(
+            ConfigField(
+                env="TIANDITU_TK",
+                label="天地图 Token (tk)",
+                secret=True,
+                placeholder="在天地图控制台申请浏览器端或服务端 tk",
+                hint="用于境外地标与全球行程地图的合规底图加载。",
+            ),
+        ),
+        apply_url="https://console.tianditu.gov.cn/api/key",
+        docs_url="https://lbs.tianditu.gov.cn/server/MapService.html",
+        requirement="optional",
+        note="境外行程或全球视图推荐配置，避免使用国界不合规的海外开源瓦片。",
+    ),
+    ApiClientSpec(
         id="meituan",
         name="美团酒旅官方 Skill",
         vendor="美团开发者中心",
@@ -210,6 +271,8 @@ def _raw_value(settings: Settings, env: str) -> str | None:
     raw = getattr(settings, env.lower(), None)
     if raw is None:
         return None
+    if isinstance(raw, bool):
+        return "true" if raw else "false"
     if isinstance(raw, str):
         return raw
     return raw.get_secret_value()
@@ -361,6 +424,25 @@ def run_client_probe(client_id: str, settings: Settings) -> tuple[bool, str]:
         if location:
             return True, f"地理编码正常，示例地址返回坐标 {location}。"
         return False, "高德服务可达，但示例地址未解析出坐标，请确认 Key 类型为「Web 服务」且已开通所需服务。"
+
+    if client_id == "amap_js":
+        js_key = settings.amap_js_api_key
+        sec_code = settings.amap_js_security_code
+        has_key = bool(js_key and js_key.get_secret_value().strip())
+        has_sec = bool(sec_code and sec_code.get_secret_value().strip())
+        if not has_key and not has_sec:
+            return False, "未配置 AMAP_JS_API_KEY 与 AMAP_JS_SECURITY_CODE。"
+        if not has_key:
+            return False, "已配置安全密钥，但缺少 AMAP_JS_API_KEY。"
+        if not has_sec:
+            return False, "已配置 AMAP_JS_API_KEY，但缺少 AMAP_JS_SECURITY_CODE（代理转发需要）。"
+        return True, "高德地图 Web 端 (JS API) Key 与安全密钥均已配置。"
+
+    if client_id == "tianditu":
+        tk = settings.tianditu_tk
+        if not tk or not tk.get_secret_value().strip():
+            return False, "未配置 TIANDITU_TK。"
+        return True, "国家天地图 Token (TIANDITU_TK) 已配置。"
 
     if client_id == "llm":
         key = settings.deepseek_api_key

@@ -5,6 +5,8 @@ import json
 
 from app.integrations.deepseek_client import DeepSeekClient, DeepSeekClientError
 from app.models.landmark import Landmark
+from app.services.amap_agent_tools import AmapAgentToolkit
+from app.services.amap_nav import resolve_gcj02_coords
 from app.services.mock_itinerary_generator import PlannedDay, PlannedStop
 
 
@@ -27,8 +29,16 @@ class DeepSeekItineraryGenerator:
    （系统会用已检索的周边景点与餐饮填补），绝不要靠重复同一地标凑满日程。
 8. planning_context.nearby_pois 只是周边地点参考，不要写进 stops（stops 的 landmark_id 只能取候选清单）。"""
 
-    def __init__(self, client: DeepSeekClient) -> None:
+    def __init__(
+        self,
+        client: DeepSeekClient,
+        *,
+        amap_web_service_api_key: str | None = None,
+        amap_toolkit: AmapAgentToolkit | None = None,
+    ) -> None:
         self._client = client
+        self._amap_key = (amap_web_service_api_key or "").strip() or None
+        self._amap_toolkit = amap_toolkit
 
     def generate(
         self,
@@ -38,14 +48,24 @@ class DeepSeekItineraryGenerator:
         total_days: int,
         daily_hours: int,
         planning_context: dict | None = None,
+        *,
+        amap_web_service_api_key: str | None = None,
     ) -> tuple[PlannedDay, ...]:
         by_id = {item.id: item for item in candidates}
+        enriched_context = dict(planning_context or {})
+        spatial_facts = self.build_spatial_facts(
+            candidates,
+            enriched_context,
+            amap_web_service_api_key=amap_web_service_api_key,
+        )
+        if spatial_facts:
+            enriched_context["amap_spatial_facts"] = spatial_facts
         prompt = self._build_user_prompt(
             self._describe_candidates(candidates),
             must_visit_ids,
             total_days,
             daily_hours,
-            planning_context or {},
+            enriched_context,
         )
         try:
             payload = self._client.generate_json(
@@ -54,6 +74,89 @@ class DeepSeekItineraryGenerator:
         except DeepSeekClientError as exc:
             raise ItineraryGenerationError(str(exc)) from exc
         return self._parse_days(payload, by_id, must_visit_ids, start_date, total_days)
+
+    def build_spatial_facts(
+        self,
+        candidates: list[Landmark],
+        planning_context: dict | None = None,
+        *,
+        amap_web_service_api_key: str | None = None,
+    ) -> dict | None:
+        """可选的高德空间事实注入钩子：拉取目的地天气与站点真实距离摘要，降低地理幻觉。"""
+        toolkit = self._amap_toolkit
+        if toolkit is None:
+            effective_key = (amap_web_service_api_key or self._amap_key or "").strip()
+            if not effective_key:
+                return None
+            toolkit = AmapAgentToolkit(effective_key)
+        elif not toolkit.is_configured:
+            return None
+
+        cities: list[str] = []
+        for item in candidates:
+            city = item.location.city_name if item.location else None
+            if city and city not in cities:
+                cities.append(city)
+        for plan_item in (planning_context or {}).get("city_plan") or []:
+            if isinstance(plan_item, dict):
+                city = str(plan_item.get("city") or "").strip()
+                if city and city not in cities:
+                    cities.append(city)
+
+        weather_hints: list[dict] = []
+        for city in cities[:3]:
+            res = toolkit.execute_tool("amap_weather", {"city": city})
+            if res.get("ok") and isinstance(res.get("data"), dict):
+                data = res["data"]
+                weather_hints.append(
+                    {
+                        "city": data.get("city") or city,
+                        "live": data.get("live"),
+                        "casts": (data.get("casts") or [])[:2],
+                    }
+                )
+
+        coord_points: list[tuple[str, str]] = []
+        for item in candidates:
+            loc = item.location
+            if not loc or loc.latitude is None or loc.longitude is None:
+                continue
+            gcj_lat, gcj_lng = resolve_gcj02_coords(
+                loc.latitude,
+                loc.longitude,
+                gcj02_lat=loc.gcj02_latitude,
+                gcj02_lng=loc.gcj02_longitude,
+                country_code=loc.country_code,
+            )
+            if gcj_lat is not None and gcj_lng is not None:
+                coord_points.append((item.name, f"{gcj_lng:.6f},{gcj_lat:.6f}"))
+
+        distance_hints: list[dict] = []
+        for idx in range(min(len(coord_points) - 1, 3)):
+            origin_name, origin_coord = coord_points[idx]
+            dest_name, dest_coord = coord_points[idx + 1]
+            res = toolkit.execute_tool(
+                "amap_route_distance",
+                {"origin": origin_coord, "destination": dest_coord, "mode": "driving"},
+            )
+            if res.get("ok") and isinstance(res.get("data"), dict):
+                data = res["data"]
+                distance_hints.append(
+                    {
+                        "from": origin_name,
+                        "to": dest_name,
+                        "distance_meters": data.get("distance_meters"),
+                        "duration_seconds": data.get("duration_seconds"),
+                        "mode": "driving",
+                    }
+                )
+
+        if not weather_hints and not distance_hints:
+            return None
+        return {
+            "weather_hints": weather_hints,
+            "route_distance_hints": distance_hints,
+        }
 
     @staticmethod
     def _describe_candidates(candidates: list[Landmark]) -> list[dict]:

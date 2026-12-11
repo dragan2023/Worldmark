@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from urllib.parse import quote
+from app.services.amap_nav import build_amap_navigation_url
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import Settings, get_settings
+from app.integrations.amap_web_service import AmapConfigurationError, AmapServiceError, AmapWebService
 from app.integrations.deepseek_client import DeepSeekClient, DeepSeekClientError
 from app.models.companion import LandmarkAudioGuide, LandmarkCheckin, UserAudioUnlock
 from app.models.enums import CreditTransactionReason, PublicationStatus, VerificationStatus
 from app.models.itinerary import Itinerary, ItineraryDay, ItineraryStop
 from app.models.landmark import Landmark
+from app.services.amap_cache import TTL_WEATHER, AmapCacheStore, build_amap_cache_key
 from app.services.credits_service import COST_AUDIO_UNLOCK, CreditsService
 from app.services.route_optimizer import haversine_meters
+from app.services.static_map_service import StaticMapService
 
 # 2 公里以内判定为「实地 GPS 认证印章」
 ONSITE_RADIUS_METERS = 2000.0
@@ -263,6 +266,16 @@ class CompanionService:
         if itinerary is None:
             raise CompanionNotFound("行程不存在或无权访问。")
 
+        amap_key = (
+            self._settings.amap_web_service_api_key.get_secret_value().strip()
+            if self._settings.amap_web_service_api_key
+            else ""
+        )
+        amap_client = AmapWebService(amap_key) if amap_key else None
+        static_map_svc = StaticMapService(amap_client)
+        cache_store = AmapCacheStore(self._db)
+        weather_cache_by_city: dict[str, dict[str, object] | None] = {}
+
         days_payload = []
         for day in sorted(itinerary.days, key=lambda d: d.day_number):
             stops_payload = []
@@ -272,8 +285,15 @@ class CompanionService:
                 lat = loc.latitude if loc else None
                 lng = loc.longitude if loc else None
                 amap_nav = (
-                    f"https://uri.amap.com/marker?position={lng},{lat}&name={quote(lm.name)}"
-                    if (lm and lat is not None and lng is not None)
+                    build_amap_navigation_url(
+                        lat,
+                        lng,
+                        lm.name,
+                        gcj02_lat=loc.gcj02_latitude if loc else None,
+                        gcj02_lng=loc.gcj02_longitude if loc else None,
+                        country_code=loc.country_code if loc else "CN",
+                    )
+                    if lm
                     else None
                 )
                 stops_payload.append(
@@ -293,11 +313,21 @@ class CompanionService:
                         "amap_navigation_url": amap_nav,
                     }
                 )
+            day_city = ((day.travel_context or {}).get("city") or itinerary.destination_city or "").strip()
+            weather_hint = self._resolve_day_weather_hint(
+                day_city,
+                day.itinerary_date.isoformat(),
+                amap_client=amap_client,
+                cache_store=cache_store,
+                local_memo=weather_cache_by_city,
+            )
             days_payload.append(
                 {
                     "day_number": day.day_number,
                     "date": day.itinerary_date.isoformat(),
                     "summary": day.summary,
+                    "static_map_url": static_map_svc.get_or_create_day_map(day),
+                    "weather_hint": weather_hint,
                     "stops": stops_payload,
                 }
             )
@@ -314,6 +344,49 @@ class CompanionService:
         }
 
     # ------------------------------------------------------------ 内部工具
+
+    @staticmethod
+    def _resolve_day_weather_hint(
+        city: str,
+        date_iso: str,
+        *,
+        amap_client: AmapWebService | None,
+        cache_store: AmapCacheStore,
+        local_memo: dict[str, dict[str, object] | None],
+    ) -> str | None:
+        if not city:
+            return None
+        if city not in local_memo:
+            cache_key = build_amap_cache_key("v3/weather/weatherInfo", city=city, extensions="all")
+            if amap_client is None:
+                local_memo[city] = cache_store.get(cache_key)
+            else:
+                try:
+                    local_memo[city] = cache_store.get_or_fetch(
+                        cache_key,
+                        "v3/weather/weatherInfo",
+                        lambda: amap_client.weather_info(city, extensions="all"),
+                        ttl_seconds=TTL_WEATHER,
+                    )
+                except (AmapConfigurationError, AmapServiceError):
+                    local_memo[city] = None
+        weather_data = local_memo.get(city)
+        if not isinstance(weather_data, dict):
+            return None
+        forecasts = weather_data.get("forecasts") or []
+        if isinstance(forecasts, list):
+            for cast in forecasts:
+                if isinstance(cast, dict) and cast.get("date") == date_iso:
+                    day_w = cast.get("dayweather") or ""
+                    night_t = cast.get("nighttemp")
+                    day_t = cast.get("daytemp")
+                    if day_w and day_t is not None and night_t is not None:
+                        return f"{day_w} {night_t}~{day_t}°C"
+        live = weather_data.get("live")
+        if isinstance(live, dict) and live.get("weather"):
+            temp = live.get("temperature")
+            return f"{live['weather']} {temp}°C" if temp is not None else str(live["weather"])
+        return None
 
     def _load_public_landmark(self, landmark_id: int) -> Landmark:
         landmark = self._db.scalar(

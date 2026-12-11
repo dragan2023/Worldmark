@@ -16,5 +16,9 @@ class Location(TimestampMixin, Base):
     normalized_address: Mapped[str] = mapped_column(String(500), nullable=False)
     latitude: Mapped[float | None] = mapped_column(Float)
     longitude: Mapped[float | None] = mapped_column(Float)
+    gcj02_latitude: Mapped[float | None] = mapped_column(Float)
+    gcj02_longitude: Mapped[float | None] = mapped_column(Float)
+    adcode: Mapped[str | None] = mapped_column(String(12), index=True)
+    amap_poi_id: Mapped[str | None] = mapped_column(String(64), index=True)
 
     landmarks: Mapped[list["Landmark"]] = relationship(back_populates="location")

@@ -29,6 +29,8 @@
   var reviewMeta = document.getElementById("review-meta");
   var reviewForm = document.getElementById("review-form");
   var nameInput = document.getElementById("review-name");
+  var addressPickerInput = document.getElementById("review-address-picker");
+  var addressHintEl = document.getElementById("review-address-hint");
   var ipTypeSelect = document.getElementById("review-ip-type");
   var descInput = document.getElementById("review-description");
   var transitInput = document.getElementById("review-transit");
@@ -257,6 +259,7 @@
             title: data.landmark_name,
             meta: "《" + data.work_title + "》 · " + ipTypeLabel(data.ip_type) + (data.address ? " · " + data.address : ""),
             name: data.landmark_name,
+            address: data.address || "",
             ip_type: data.ip_type,
             description: data.description,
             transit: "",
@@ -364,6 +367,8 @@
     reviewTitle.textContent = "完善并提交审核";
     reviewMeta.textContent = preset.meta || "";
     nameInput.value = preset.name || "";
+    if (addressPickerInput) addressPickerInput.value = preset.address || "";
+    if (addressHintEl) addressHintEl.textContent = "";
     if (ipTypeSelect && preset.ip_type) ipTypeSelect.value = preset.ip_type;
     descInput.value = preset.description || "";
     transitInput.value = preset.transit || "";
@@ -486,6 +491,50 @@
 
   if (reviewForm) {
     reviewForm.addEventListener("submit", function (event) { event.preventDefault(); });
+  }
+
+  function formatPickerHint(item, regeo) {
+    if (regeo && regeo.formatted_address) {
+      var region = [regeo.province, regeo.city, regeo.district].filter(Boolean).join(" / ");
+      return "已核对标准地址：" + regeo.formatted_address + (region ? "（" + region + "）" : "");
+    }
+    if (item && (item.district || item.address)) {
+      return "已选地点：" + [item.district, item.address || item.name].filter(Boolean).join(" · ");
+    }
+    return "";
+  }
+
+  if (window.WorldmarkAmapPicker) {
+    if (addressPickerInput) {
+      window.WorldmarkAmapPicker.bindInputTips(addressPickerInput, {
+        debounceMs: 400,
+        fillMode: "address",
+        onSelect: function (item, regeo) {
+          if (addressHintEl) {
+            addressHintEl.textContent = formatPickerHint(item, regeo);
+          }
+          if (nameInput && !nameInput.value.trim() && item && item.name) {
+            nameInput.value = item.name;
+          }
+        }
+      });
+    }
+    if (nameInput) {
+      window.WorldmarkAmapPicker.bindInputTips(nameInput, {
+        debounceMs: 400,
+        fillMode: "name",
+        onSelect: function (item, regeo) {
+          if (addressPickerInput) {
+            var stdAddr = (regeo && regeo.formatted_address) ||
+              [item && item.district, (item && (item.address || item.name))].filter(Boolean).join(" ");
+            if (stdAddr) addressPickerInput.value = stdAddr;
+          }
+          if (addressHintEl) {
+            addressHintEl.textContent = formatPickerHint(item, regeo);
+          }
+        }
+      });
+    }
   }
 
   /* ---------------- 启动 ---------------- */

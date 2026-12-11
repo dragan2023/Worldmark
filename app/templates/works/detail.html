@@ -7,7 +7,11 @@
     <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
     <link rel="stylesheet" href="/static/css/site.css?v=2">
     <link rel="stylesheet" href="/static/css/catalog.css?v=2">
-    <link rel="stylesheet" href="/static/css/works.css">
+    <link rel="stylesheet" href="/static/css/works.css?v=2">
+    {% if has_work_map %}
+    <link rel="stylesheet" href="/static/css/map.css?v=5">
+    <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">
+    {% endif %}
   </head>
   <body>
     {% include "_header.html" %}
@@ -23,6 +27,19 @@
       {% endif %}
       {% if work.aliases %}<p class="work-aliases">又名：{{ work.aliases }}</p>{% endif %}
       {% if work.synopsis %}<p class="work-synopsis">{{ work.synopsis }}</p>{% endif %}
+
+      {% if has_work_map %}
+      <section class="work-map-section" aria-label="作品跨城巡礼航线">
+        <div class="work-map-head">
+          <h2>跨城巡礼航线</h2>
+          <span class="map-engine-badge" id="work-map-badge">巡礼航线加载中…</span>
+        </div>
+        <div id="work-loca-map" aria-label="作品跨城巡礼可视化地图"></div>
+        <p class="map-attribution" id="work-map-attribution"></p>
+      </section>
+      <script type="application/json" id="map-runtime-config">{{ map_config | tojson }}</script>
+      <script type="application/json" id="work-map-points">{{ work_map_points | tojson }}</script>
+      {% endif %}
 
       <section class="section-heading"><h2>相关地标</h2><span class="work-count">{{ work.total }} 处</span></section>
 
@@ -47,5 +64,11 @@
       {% endif %}
     </main>
   {% include "_footer.html" %}
+  {% if has_work_map %}
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
+  <script src="/static/js/amap-loader.js?v=1"></script>
+  <script src="/static/js/tianditu-layer.js?v=1"></script>
+  <script src="/static/js/work-loca-map.js?v=1"></script>
+  {% endif %}
   </body>
 </html>

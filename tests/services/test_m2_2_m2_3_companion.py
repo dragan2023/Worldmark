@@ -118,7 +118,9 @@ def test_offline_pack_and_magazine_pdf_export(client, db_session):
     assert pack.status_code == 200
     data = pack.json()
     assert data["pack_version"] == "worldmark-offline-v1"
-    assert data["days"][0]["stops"][0]["amap_navigation_url"].startswith("https://uri.amap.com/marker")
+    nav_url = data["days"][0]["stops"][0]["amap_navigation_url"]
+    assert nav_url.startswith("https://uri.amap.com/navigation")
+    assert "coordinate=gaode" in nav_url
 
     # 国风杂志排版 PDF 导出返回标准 %PDF- 二进制文件
     pdf = client.get(f"/api/v1/itineraries/{itinerary_id}/exports/pdf", headers=headers)

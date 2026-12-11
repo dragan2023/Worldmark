@@ -52,6 +52,7 @@ class RouteOptimizer:
             if current_coord is None:
                 ordered.extend(remaining)
                 break
+            self._prefetch_distances(current.landmark_id, current_coord, remaining, coords)
             nearest_index: int | None = None
             nearest_distance: float | None = None
             for index, candidate in enumerate(remaining):
@@ -107,26 +108,90 @@ class RouteOptimizer:
             self._distance(a_id, b_id, a_coord, b_coord)
         return self._duration_cache[key]
 
+    def _prefetch_distances(
+        self,
+        current_id: int,
+        current_coord: tuple[float, float],
+        candidates: list[PlannedStop],
+        coords: dict[int, tuple[float, float]],
+    ) -> None:
+        """有 amap 客户端时，批量调用 distance_matrix 预热当前站到未缓存候选站的距离。"""
+        if self._amap is None or not hasattr(self._amap, "distance_matrix"):
+            return
+        pending: list[tuple[int, tuple[float, float]]] = []
+        for candidate in candidates:
+            cand_coord = coords.get(candidate.landmark_id)
+            if cand_coord is None:
+                continue
+            key = (min(current_id, candidate.landmark_id), max(current_id, candidate.landmark_id))
+            if key not in self._cache:
+                pending.append((candidate.landmark_id, cand_coord))
+        if len(pending) < 2:
+            return
+        try:
+            dest_lng, dest_lat = wgs84_to_gcj02(current_coord[1], current_coord[0])
+            dest_gcj02 = f"{dest_lng:.6f},{dest_lat:.6f}"
+            origins_gcj02: list[str] = []
+            for _, coord in pending:
+                lng, lat = wgs84_to_gcj02(coord[1], coord[0])
+                origins_gcj02.append(f"{lng:.6f},{lat:.6f}")
+            matrix = self._amap.distance_matrix(origins_gcj02, dest_gcj02, mode=1)
+        except Exception:
+            return
+        for row in matrix or []:
+            origin_idx = int(row.get("origin_id") or 0) - 1
+            if origin_idx < 0 or origin_idx >= len(pending):
+                continue
+            cand_id, _ = pending[origin_idx]
+            distance = float(row.get("distance_meters") or 0)
+            if distance <= 0:
+                continue
+            raw_seconds = float(row.get("duration_seconds") or 0)
+            key = (min(current_id, cand_id), max(current_id, cand_id))
+            self._cache[key] = distance
+            if distance > 2000 and raw_seconds > 0:
+                # >2km 结合车行耗时 + 5 分钟上下车缓冲
+                self._duration_cache[key] = self._round_travel_minutes(raw_seconds / 60.0 + 5.0, distance)
+            else:
+                self._duration_cache[key] = self._estimate_travel_minutes(distance)
+
     def _measure_leg(self, a: tuple[float, float], b: tuple[float, float]) -> tuple[float, int]:
         if self._amap is not None:
             try:
-                # 库内坐标是 WGS-84，高德步行接口要求 GCJ-02，必须显式转换。
+                # 库内坐标是 WGS-84，高德接口要求 GCJ-02，必须显式转换。
                 a_lng, a_lat = wgs84_to_gcj02(a[1], a[0])
                 b_lng, b_lat = wgs84_to_gcj02(b[1], b[0])
-                result = self._amap.walking_distance(f"{a_lng:.6f},{a_lat:.6f}", f"{b_lng:.6f},{b_lat:.6f}")
+                origin_str = f"{a_lng:.6f},{a_lat:.6f}"
+                dest_str = f"{b_lng:.6f},{b_lat:.6f}"
+                result = self._amap.walking_distance(origin_str, dest_str)
                 if result and result.get("distance_meters"):
                     distance = float(result["distance_meters"])
                     raw_seconds = result.get("duration_seconds")
-                    # 3 公里内按步行时长；超过 3 公里改按城市车行/公交估算，避免步行数小时失真
-                    if distance <= 3000 and raw_seconds:
+                    # 2 公里内按步行时长；超过 2 公里优先结合驾车/城市交通估算
+                    if distance <= 2000 and raw_seconds:
                         minutes = self._round_travel_minutes(float(raw_seconds) / 60.0, distance)
                     else:
-                        minutes = self._estimate_travel_minutes(distance)
+                        minutes = self._estimate_urban_transit_minutes(origin_str, dest_str, distance)
                     return distance, minutes
             except Exception:
                 pass
         distance = haversine_meters(a, b)
         return distance, self._estimate_travel_minutes(distance)
+
+    def _estimate_urban_transit_minutes(
+        self, origin_gcj02: str, dest_gcj02: str, distance_meters: float
+    ) -> int:
+        if self._amap is not None and hasattr(self._amap, "driving_route"):
+            try:
+                drive = self._amap.driving_route(origin_gcj02, dest_gcj02)
+                if drive and drive.get("duration_seconds"):
+                    return self._round_travel_minutes(
+                        float(drive["duration_seconds"]) / 60.0 + 5.0,
+                        distance_meters,
+                    )
+            except Exception:
+                pass
+        return self._estimate_travel_minutes(distance_meters)
 
     @staticmethod
     def _round_travel_minutes(raw_minutes: float, distance_meters: float) -> int:

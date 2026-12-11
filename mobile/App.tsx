@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Linking,
   Pressable,
   SafeAreaView,
@@ -26,6 +27,20 @@ import {
   setApiBaseUrl,
 } from "./src/api/client";
 import { FrameCompareModal } from "./src/components/FrameCompareModal";
+import { NativeLandmarkMap } from "./src/components/NativeLandmarkMap";
+import {
+  loadPrivacyConsent,
+  PrivacyConsentModal,
+} from "./src/components/PrivacyConsentModal";
+import {
+  AmapSdkState,
+  getAmapSdkState,
+  initAmapSdkWithConsent,
+} from "./src/services/amapNative";
+import {
+  GeofenceArrivalEvent,
+  GeofenceCompanion,
+} from "./src/services/geofenceCompanion";
 
 type TabKey = "discover" | "map" | "itineraries" | "profile";
 
@@ -50,6 +65,9 @@ type LandmarkItem = {
   description: string;
   latitude?: number | null;
   longitude?: number | null;
+  country_code?: string | null;
+  gcj02_latitude?: number | null;
+  gcj02_longitude?: number | null;
 };
 
 type ItineraryItem = {
@@ -68,6 +86,8 @@ type OfflinePack = {
     day_number: number;
     date: string;
     summary: string;
+    weather_hint?: string | null;
+    static_map_url?: string | null;
     stops: {
       stop_order: number;
       time_slot: string;
@@ -112,6 +132,11 @@ export default function App() {
   const [stamps, setStamps] = useState<StampItem[]>([]);
   const [itineraries, setItineraries] = useState<ItineraryItem[]>([]);
   const [activePack, setActivePack] = useState<OfflinePack | null>(null);
+  const [showPrivacyModal, setShowPrivacyModal] = useState<boolean>(false);
+  const [sdkState, setSdkState] = useState<AmapSdkState>(() => getAmapSdkState());
+  const [geofenceEnabled, setGeofenceEnabled] = useState<boolean>(false);
+  const [geofenceEngineLabel, setGeofenceEngineLabel] = useState<string>("");
+  const geofenceRef = useRef<GeofenceCompanion>(new GeofenceCompanion());
 
   const loadLandmarks = useCallback(async (ipType: string) => {
     setLoading(true);
@@ -155,6 +180,25 @@ export default function App() {
     loadLandmarks(selectedType);
     refreshAccount();
   }, [loadLandmarks, refreshAccount, selectedType]);
+
+  useEffect(() => {
+    let mounted = true;
+    loadPrivacyConsent().then(async (status) => {
+      if (!mounted) return;
+      if (status === "unknown") {
+        setShowPrivacyModal(true);
+        const next = await initAmapSdkWithConsent(false);
+        if (mounted) setSdkState(next);
+      } else {
+        const next = await initAmapSdkWithConsent(status === "granted");
+        if (mounted) setSdkState(next);
+      }
+    });
+    return () => {
+      mounted = false;
+      geofenceRef.current.stop().catch(() => {});
+    };
+  }, []);
 
   const handleLogin = async () => {
     try {
@@ -261,11 +305,74 @@ export default function App() {
   };
 
   const openAmapNav = (lm: LandmarkItem) => {
-    if (lm.latitude != null && lm.longitude != null) {
-      const url = `https://uri.amap.com/marker?position=${lm.longitude},${lm.latitude}&name=${encodeURIComponent(lm.name)}`;
+    if (lm.gcj02_latitude != null && lm.gcj02_longitude != null) {
+      const url = `https://uri.amap.com/navigation?to=${lm.gcj02_longitude},${lm.gcj02_latitude},${encodeURIComponent(lm.name)}&mode=walk&coordinate=gaode&callnative=1`;
+      Linking.openURL(url);
+    } else if (lm.latitude != null && lm.longitude != null) {
+      const url = `https://uri.amap.com/navigation?to=${lm.longitude},${lm.latitude},${encodeURIComponent(lm.name)}&mode=walk&coordinate=wgs84&callnative=1`;
       Linking.openURL(url);
     } else {
       Alert.alert("暂无坐标", "该地标尚未补全坐标。");
+    }
+  };
+
+  const handlePrivacyAccept = async () => {
+    setShowPrivacyModal(false);
+    const next = await initAmapSdkWithConsent(true);
+    setSdkState(next);
+  };
+
+  const handlePrivacyDecline = async () => {
+    setShowPrivacyModal(false);
+    await geofenceRef.current.stop();
+    setGeofenceEnabled(false);
+    const next = await initAmapSdkWithConsent(false);
+    setSdkState(next);
+  };
+
+  const handleGeofenceArrive = useCallback(
+    (event: GeofenceArrivalEvent<LandmarkItem>) => {
+      Alert.alert(
+        "已抵达取景地",
+        `${event.message}（距离约 ${event.distanceMeters} m）`,
+        [
+          {
+            text: "AI 伴游讲解",
+            onPress: () => handlePlayAudio(event.landmark),
+          },
+          {
+            text: "实景同框",
+            onPress: () => setActiveFrame(event.landmark),
+          },
+          { text: "知道了", style: "cancel" },
+        ]
+      );
+    },
+    [loggedIn]
+  );
+
+  const handleToggleGeofence = async (nextValue: boolean) => {
+    if (!nextValue) {
+      await geofenceRef.current.stop();
+      setGeofenceEnabled(false);
+      setGeofenceEngineLabel("");
+      return;
+    }
+
+    if (!sdkState.consentGranted) {
+      setShowPrivacyModal(true);
+      return;
+    }
+
+    try {
+      const res = await geofenceRef.current.start(landmarks, handleGeofenceArrive);
+      setGeofenceEnabled(true);
+      setGeofenceEngineLabel(
+        res.engine === "amap_native" ? "高德原生围栏" : "Expo 位置监听"
+      );
+    } catch (err) {
+      setGeofenceEnabled(false);
+      Alert.alert("无法开启围栏伴游", (err as Error).message);
     }
   };
 
@@ -342,18 +449,18 @@ export default function App() {
         )}
 
         {tab === "map" && (
-          <View>
-            <Text style={styles.sectionTitle}>地标坐标与一键导航</Text>
-            {landmarks.map((lm) => (
-              <View key={lm.id} style={styles.card}>
-                <Text style={styles.cardTitle}>{lm.name}</Text>
-                <Text style={styles.meta}>{lm.normalized_address}</Text>
-                <Pressable style={styles.primaryBtn} onPress={() => openAmapNav(lm)}>
-                  <Text style={styles.primaryBtnText}>唤起高德地图导航</Text>
-                </Pressable>
-              </View>
-            ))}
-          </View>
+          <NativeLandmarkMap
+            landmarks={landmarks}
+            sdkState={sdkState}
+            geofenceEnabled={geofenceEnabled}
+            geofenceEngineLabel={geofenceEngineLabel}
+            onToggleGeofence={handleToggleGeofence}
+            onRequestConsent={() => setShowPrivacyModal(true)}
+            onPlayAudio={handlePlayAudio}
+            onCheckin={handleCheckin}
+            onOpenFrame={(lm) => setActiveFrame(lm)}
+            onOpenNav={openAmapNav}
+          />
         )}
 
         {tab === "itineraries" && (
@@ -378,9 +485,19 @@ export default function App() {
               <View style={styles.card}>
                 <Text style={styles.sectionTitle}>离线巡礼包：{activePack.title}</Text>
                 {activePack.days.map((d) => (
-                  <View key={d.day_number} style={{ marginTop: 8 }}>
+                  <View key={d.day_number} style={styles.offlineDayBlock}>
                     <Text style={styles.cardTitle}>第 {d.day_number} 天（{d.date}）</Text>
+                    {d.weather_hint ? (
+                      <Text style={styles.weatherBadge}>天气提示：{d.weather_hint}</Text>
+                    ) : null}
                     <Text style={styles.desc}>{d.summary}</Text>
+                    {d.static_map_url ? (
+                      <Image
+                        source={{ uri: d.static_map_url }}
+                        style={styles.staticMapImage}
+                        resizeMode="cover"
+                      />
+                    ) : null}
                     {d.stops.map((s) => (
                       <Text key={s.stop_order} style={styles.meta}>
                         • {s.time_slot} {s.landmark_name}（{s.address}）
@@ -519,6 +636,12 @@ export default function App() {
         longitude={activeFrame?.longitude}
         onClose={() => setActiveFrame(null)}
       />
+
+      <PrivacyConsentModal
+        visible={showPrivacyModal}
+        onAccept={handlePrivacyAccept}
+        onDecline={handlePrivacyDecline}
+      />
     </SafeAreaView>
   );
 }
@@ -552,4 +675,29 @@ const styles = StyleSheet.create({
   tabItem: { flex: 1, alignItems: "center" },
   tabLabel: { fontSize: 13, color: "#777" },
   tabLabelActive: { color: "#A82E27", fontWeight: "700" },
+  offlineDayBlock: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: "#EFE9D8",
+  },
+  weatherBadge: {
+    marginTop: 4,
+    fontSize: 12,
+    color: "#8B5A2B",
+    backgroundColor: "#FAF6EE",
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    alignSelf: "flex-start",
+    overflow: "hidden",
+  },
+  staticMapImage: {
+    width: "100%",
+    height: 160,
+    borderRadius: 10,
+    marginTop: 8,
+    marginBottom: 6,
+    backgroundColor: "#EFE9D8",
+  },
 });

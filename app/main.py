@@ -16,6 +16,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.admin import router as admin_router
 from app.api.agent import router as agent_router
+from app.api.amap_proxy import router as amap_proxy_router
 from app.api.auth import router as auth_router
 from app.api.user_keys import router as user_keys_router
 from app.api.contributor import router as contributor_router
@@ -25,6 +26,7 @@ from app.api.api_config import router as api_config_router
 from app.api.album import router as album_router
 from app.api.itineraries import router as itineraries_router
 from app.api.landmarks import router as landmarks_router
+from app.api.lbs import router as lbs_router
 from app.api.maps import router as maps_router
 from app.api.routes import router as routes_router
 from app.api.admin_routes import router as admin_routes_router
@@ -65,6 +67,9 @@ def create_app() -> FastAPI:
     )
     static_directory = Path(__file__).resolve().parent / "static"
     app.mount("/static", StaticFiles(directory=str(static_directory)), name="static")
+    static_maps_directory = Path("uploads/static_maps")
+    static_maps_directory.mkdir(parents=True, exist_ok=True)
+    app.mount("/static-maps", StaticFiles(directory=str(static_maps_directory)), name="static_maps")
 
     @app.middleware("http")
     async def request_logging(request: Request, call_next):
@@ -113,11 +118,13 @@ def create_app() -> FastAPI:
     app.include_router(auth_router)
     app.include_router(wallet_router)
     app.include_router(companion_router)
+    app.include_router(lbs_router)
     app.include_router(user_keys_router)
     app.include_router(contributor_router)
     app.include_router(me_contributions_router)
     app.include_router(admin_users_router)
     app.include_router(admin_router)
+    app.include_router(amap_proxy_router)
 
     @app.get("/health/live", tags=["health"])
     def live() -> dict[str, str]:

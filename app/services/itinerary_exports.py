@@ -9,8 +9,11 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
+from app.integrations.amap_web_service import AmapWebService
 from app.models.itinerary import Itinerary
 from app.services.meituan_itinerary_parser import category_label
+from app.services.static_map_service import StaticMapService
 
 
 MAIN_HEADERS = ("日期", "城市", "时间", "游玩地点/项目", "交通", "重点内容", "费用估算（元）")
@@ -32,8 +35,33 @@ class ItineraryExportService:
     def export_html(self, itinerary: Itinerary) -> ItineraryExportFile:
         rows = self._main_rows(itinerary)
         rendered = "".join("<tr>" + "".join(f"<td>{html.escape(str(value if value is not None else ''))}</td>" for value in row) + "</tr>" for row in rows)
-        content = f"""<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>{html.escape(itinerary.title)}</title><style>body{{font-family:'Microsoft YaHei',sans-serif;max-width:1200px;margin:auto;padding:30px}}table{{border-collapse:collapse;width:100%}}th,td{{border:1px solid #c8d5ce;padding:9px;vertical-align:top;text-align:left}}th{{background:#eaf2ed}}.price-notice{{color:#a35f14;font-weight:700}}</style></head><body><h1>{html.escape(itinerary.title)}</h1><p class='price-notice'>价格仅作参考，请以实际情况为准。</p><table><thead><tr>{''.join(f'<th>{header}</th>' for header in MAIN_HEADERS)}</tr></thead><tbody>{rendered}</tbody></table></body></html>"""
+        static_maps_html = self._build_static_maps_html(itinerary)
+        content = f"""<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'><title>{html.escape(itinerary.title)}</title><style>body{{font-family:'Microsoft YaHei',sans-serif;max-width:1200px;margin:auto;padding:30px}}table{{border-collapse:collapse;width:100%}}th,td{{border:1px solid #c8d5ce;padding:9px;vertical-align:top;text-align:left}}th{{background:#eaf2ed}}.price-notice{{color:#a35f14;font-weight:700}}.static-maps{{margin-top:24px}}.static-map-card{{margin-bottom:16px}}.static-map-card img{{max-width:100%;border:1px solid #c8d5ce;border-radius:6px}}</style></head><body><h1>{html.escape(itinerary.title)}</h1><p class='price-notice'>价格仅作参考，请以实际情况为准。</p><table><thead><tr>{''.join(f'<th>{header}</th>' for header in MAIN_HEADERS)}</tr></thead><tbody>{rendered}</tbody></table>{static_maps_html}</body></html>"""
         return ItineraryExportFile(content.encode("utf-8"), "text/html; charset=utf-8", self._filename(itinerary, "html"))
+
+    def _build_static_maps_html(self, itinerary: Itinerary) -> str:
+        settings = get_settings()
+        amap_key = (
+            settings.amap_web_service_api_key.get_secret_value().strip()
+            if settings.amap_web_service_api_key
+            else ""
+        )
+        service = StaticMapService(AmapWebService(amap_key) if amap_key else None)
+        cards: list[str] = []
+        for day in sorted(itinerary.days, key=lambda value: value.day_number):
+            map_url = service.get_or_create_day_map(day)
+            if map_url:
+                escaped = html.escape(map_url)
+                cards.append(
+                    f"<div class='static-map-card'>"
+                    f"<p>第 {day.day_number} 天（{day.itinerary_date.isoformat()}）路线图："
+                    f"<a href='{escaped}' target='_blank'>{escaped}</a></p>"
+                    f"<img src='{escaped}' alt='第 {day.day_number} 天静态路线图' />"
+                    f"</div>"
+                )
+        if not cards:
+            return ""
+        return f"<section class='static-maps'><h2>每日静态路线图</h2>{''.join(cards)}</section>"
 
     def export_docx(self, itinerary: Itinerary) -> ItineraryExportFile:
         document = Document()

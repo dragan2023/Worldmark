@@ -7,17 +7,36 @@
     "userInterfaceStyle": "light",
     "newArchEnabled": false,
     "ios": {
+      "bundleIdentifier": "com.worldmark.mobile",
       "supportsTablet": true,
       "infoPlist": {
-        "NSLocationWhenInUseUsageDescription": "用于实地打卡点亮数字「山河印章」与计算附近文化 IP 地标距离。"
+        "NSLocationWhenInUseUsageDescription": "用于实地打卡点亮数字「山河印章」、计算附近文化 IP 地标距离及地图定位展示。",
+        "NSLocationAlwaysAndWhenInUseUsageDescription": "用于在巡礼途中开启 200m 地理围栏自动伴游提醒，当您走近取景地时自动触发语音讲解提示。"
       }
     },
     "android": {
+      "package": "com.worldmark.mobile",
       "permissions": [
         "ACCESS_COARSE_LOCATION",
-        "ACCESS_FINE_LOCATION"
+        "ACCESS_FINE_LOCATION",
+        "ACCESS_BACKGROUND_LOCATION"
       ]
     },
+    "plugins": [
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "允许「山河印迹」在巡礼途中访问您的位置，以便开启 200m 地理围栏自动伴游与实地打卡。"
+        }
+      ],
+      [
+        "expo-gaode-map",
+        {
+          "androidKey": "${EXPO_PUBLIC_AMAP_ANDROID_KEY}",
+          "iosKey": "${EXPO_PUBLIC_AMAP_IOS_KEY}"
+        }
+      ]
+    ],
     "extra": {
       "apiBaseUrl": "http://127.0.0.1:8000"
     }

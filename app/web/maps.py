@@ -8,6 +8,7 @@ from fastapi.templating import Jinja2Templates
 from app.core.auth import require_entitlement
 from app.core.config import Settings, get_settings
 from app.models.enums import IPType
+from app.services.map_config import build_map_config
 from app.web.catalog import MODULES
 
 router = APIRouter()
@@ -23,7 +24,8 @@ def map_page(
 ) -> HTMLResponse:
     if module not in MODULES:
         raise HTTPException(status_code=404, detail="Catalog module not found.")
-    if not settings.map_tile_url:
+    map_config = build_map_config(settings)
+    if not (map_config["has_amap"] or map_config["has_tianditu"] or map_config["map_tile_url"]):
         raise HTTPException(status_code=503, detail="Map tile service is not configured.")
     ip_type, module_name, _work_label = MODULES[module]
     filters = {"ip_type": ip_type.value}
@@ -37,6 +39,8 @@ def map_page(
             "module_name": module_name,
             "catalog_url": f"/{module}?{urlencode({key: value for key, value in filters.items() if key != 'ip_type'})}",
             "map_api_url": f"/api/v1/maps/landmarks?{urlencode(filters)}",
-            "map_tile_url": settings.map_tile_url,
+            "map_tile_url": map_config["map_tile_url"],
+            "map_config": map_config,
+            "selected_country": filters.get("country"),
         },
     )

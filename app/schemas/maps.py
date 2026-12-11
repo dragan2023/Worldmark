@@ -10,8 +10,11 @@ class MapMarkerResponse(BaseModel):
     name: str
     ip_type: IPType
     work_title: str
+    country_code: str
     latitude: float
     longitude: float
+    gcj02_latitude: float | None = None
+    gcj02_longitude: float | None = None
     detail_url: str
     updated_at: datetime
 

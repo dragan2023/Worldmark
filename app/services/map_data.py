@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models.landmark import Landmark
 from app.models.location import Location
+from app.services.amap_nav import resolve_gcj02_coords
 from app.services.landmark_catalog import CatalogFilters, published_landmark_statement
 
 MAX_MARKERS = 1000
@@ -21,8 +22,11 @@ class MapMarker:
     name: str
     ip_type: object
     work_title: str
+    country_code: str
     latitude: float
     longitude: float
+    gcj02_latitude: float | None
+    gcj02_longitude: float | None
     detail_url: str
     updated_at: object
 
@@ -48,21 +52,33 @@ class MapDataService:
         landmarks = self._db.scalars(statement.limit(MAX_MARKERS + 1)).all()
         truncated = len(landmarks) > MAX_MARKERS
         selected = landmarks[:MAX_MARKERS]
-        markers = tuple(
-            MapMarker(
-                id=landmark.id,
-                name=landmark.name,
-                ip_type=landmark.ip_work.ip_type,
-                work_title=landmark.ip_work.title,
-                latitude=landmark.location.latitude,
-                longitude=landmark.location.longitude,
-                detail_url=f"/landmarks/{landmark.id}",
-                updated_at=landmark.updated_at,
+        markers = []
+        for landmark in selected:
+            loc = landmark.location
+            gcj_lat, gcj_lng = resolve_gcj02_coords(
+                loc.latitude,
+                loc.longitude,
+                gcj02_lat=loc.gcj02_latitude,
+                gcj02_lng=loc.gcj02_longitude,
+                country_code=loc.country_code,
             )
-            for landmark in selected
-        )
+            markers.append(
+                MapMarker(
+                    id=landmark.id,
+                    name=landmark.name,
+                    ip_type=landmark.ip_work.ip_type,
+                    work_title=landmark.ip_work.title,
+                    country_code=loc.country_code,
+                    latitude=loc.latitude,
+                    longitude=loc.longitude,
+                    gcj02_latitude=gcj_lat,
+                    gcj02_longitude=gcj_lng,
+                    detail_url=f"/landmarks/{landmark.id}",
+                    updated_at=landmark.updated_at,
+                )
+            )
         return MapMarkerSet(
-            markers=markers, truncated=truncated, total_available=len(markers), limit=MAX_MARKERS
+            markers=tuple(markers), truncated=truncated, total_available=len(markers), limit=MAX_MARKERS
         )
 
     def list_markers(self, filters: CatalogFilters) -> tuple[MapMarker, ...]:

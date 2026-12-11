@@ -86,26 +86,50 @@ class GeocodingService:
 
     def geocode(self, country_code: str, address: str, city: str | None = None) -> tuple[float, float] | None:
         """返回统一口径的 (latitude, longitude)，失败返回 None。"""
+        pair = self.geocode_with_gcj02(country_code, address, city)
+        return pair[0] if pair is not None else None
+
+    def geocode_with_gcj02(
+        self, country_code: str, address: str, city: str | None = None
+    ) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        """返回 ((wgs84_lat, wgs84_lng), (gcj02_lat, gcj02_lng))，失败返回 None。
+
+        境内优先使用高德地理编码直接保留原始 GCJ-02 坐标，避免两次转换损耗；
+        境外（及高德无结果回落 Nominatim 时）以 WGS-84 为基准，境外两者同值。
+        """
         normalized = address.strip()
         if not normalized:
             return None
         if country_code in _AMAP_COUNTRY_CODES:
-            amap_result = self._geocode_amap(normalized, city)
-            if amap_result is not None:
-                return amap_result
-            return self._geocode_nominatim(normalized)
-        return self._geocode_nominatim(normalized)
+            amap_pair = self._geocode_amap_pair(normalized, city)
+            if amap_pair is not None:
+                return amap_pair
+            nominatim_wgs = self._geocode_nominatim(normalized)
+            if nominatim_wgs is None:
+                return None
+            gcj_lng, gcj_lat = wgs84_to_gcj02(nominatim_wgs[1], nominatim_wgs[0])
+            return nominatim_wgs, (gcj_lat, gcj_lng)
+        nominatim_wgs = self._geocode_nominatim(normalized)
+        if nominatim_wgs is None:
+            return None
+        return nominatim_wgs, nominatim_wgs
 
     def _geocode_amap(self, address: str, city: str | None) -> tuple[float, float] | None:
+        pair = self._geocode_amap_pair(address, city)
+        return pair[0] if pair is not None else None
+
+    def _geocode_amap_pair(
+        self, address: str, city: str | None
+    ) -> tuple[tuple[float, float], tuple[float, float]] | None:
         location = self._amap.geocode(address, city)
         if not location:
             return None
         try:
-            longitude, latitude = (float(part) for part in location.split(","))
+            gcj_longitude, gcj_latitude = (float(part) for part in location.split(","))
         except ValueError:
             return None
-        wgs_longitude, wgs_latitude = gcj02_to_wgs84(longitude, latitude)
-        return wgs_latitude, wgs_longitude
+        wgs_longitude, wgs_latitude = gcj02_to_wgs84(gcj_longitude, gcj_latitude)
+        return (wgs_latitude, wgs_longitude), (gcj_latitude, gcj_longitude)
 
     def _geocode_nominatim(self, address: str) -> tuple[float, float] | None:
         query = self._normalize_query(address)

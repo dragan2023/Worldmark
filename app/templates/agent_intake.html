@@ -64,6 +64,10 @@
           <h3 class="review-section-title">文字内容</h3>
           <form id="review-form" class="content-form">
             <label>地标名称<input id="review-name" type="text" maxlength="255" required></label>
+            <label>标准地点 / 地址核对（选填，输入关键字可联想回填省市区）
+              <input id="review-address-picker" type="text" maxlength="400" placeholder="输入现实地点或路名（如：杭州灵隐寺、西安曲江池遗址公园）">
+              <span id="review-address-hint" class="amap-picker-hint" aria-live="polite"></span>
+            </label>
             <label>所属门类
               <select id="review-ip-type">
                 <option value="literature">文学</option>
@@ -114,6 +118,7 @@
     <script src="/static/js/api-errors.js"></script>
     <script src="/static/js/lightbox.js"></script>
     <script src="/static/js/album-workspace.js"></script>
-    <script src="/static/js/landmark-agent.js?v=4"></script>
+    <script src="/static/js/amap-picker.js?v=1"></script>
+    <script src="/static/js/landmark-agent.js?v=5"></script>
   </body>
 </html>

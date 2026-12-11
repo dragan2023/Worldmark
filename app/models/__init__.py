@@ -1,3 +1,4 @@
+from app.models.amap_cache import AmapApiCache
 from app.models.base import Base
 from app.models.companion import LandmarkAudioGuide, LandmarkCheckin, UserAudioUnlock
 from app.models.contribution import LandmarkContribution
@@ -22,6 +23,7 @@ from app.models.user import User
 from app.models.user_api_key import UserApiKey
 
 __all__ = [
+    "AmapApiCache",
     "Base",
     "CreditTransaction",
     "ExportEvent",

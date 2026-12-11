@@ -12,3 +12,19 @@
   border-radius:0 10px 10px 0;
 }
 .work-count{font-family:var(--serif);color:var(--gold-ink)}
+
+
+/* 作品跨城巡礼 Loca 2.0 地图 */
+.work-map-section{margin:24px 0 18px}
+.work-map-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.work-map-head h2{font-size:17px;font-weight:900;letter-spacing:.12em;margin:0}
+.work-map-head h2:before{content:"❖";color:var(--cinnabar);font-size:12px;margin-right:8px}
+#work-loca-map{
+  height:380px;border:1.5px solid var(--ink);border-radius:12px;
+  background:#EDE4CE;overflow:hidden;z-index:1;
+}
+.work-map-pin-label{
+  padding:2px 8px;border-radius:6px;background:rgba(255,253,248,.92);
+  border:1px solid var(--cinnabar);color:var(--ink);font-size:12px;font-weight:700;
+  box-shadow:0 2px 6px rgba(0,0,0,.15);white-space:nowrap;
+}

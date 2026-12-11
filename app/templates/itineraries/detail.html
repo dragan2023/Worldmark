@@ -1,11 +1,18 @@
 {% extends "base.html" %}
-{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2"><link rel="stylesheet" href="/static/css/itinerary.css?v=5">{% if has_map_data and map_tile_url %}<link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endif %}{% endblock %}
+{% block styles %}<link rel="stylesheet" href="/static/css/catalog.css?v=2"><link rel="stylesheet" href="/static/css/itinerary.css?v=5">{% if has_map_data and has_map_provider %}<link rel="stylesheet" href="/static/css/map.css?v=5"><link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css">{% endif %}{% endblock %}
 {% block content %}
     <main class="itinerary-shell">
       <a class="back-link" href="/itineraries">← 返回我的行程</a>
       <p class="eyebrow">行程规划 · v{{ itinerary.version }}</p>
       <h1>{{ itinerary.title }}</h1>
       <p class="intro">{{ itinerary.start_date }} 至 {{ itinerary.end_date }} · 每日约 {{ itinerary.daily_hours }} 小时{% if itinerary.generator_version %} · {{ itinerary.generator_version }}{% endif %}</p>
+      {% set weather_city = namespace(value='') %}
+      {% for day in itinerary.days|sort(attribute='day_number') %}
+        {% if not weather_city.value and day.travel_context and day.travel_context.city %}
+          {% set weather_city.value = day.travel_context.city %}
+        {% endif %}
+      {% endfor %}
+      <section id="itinerary-weather-bar" class="weather-bar hidden" data-city="{{ weather_city.value or itinerary.return_city or '' }}" aria-label="目的地天气预报"></section>
       <section class="trip-summary">
         <h2>出行与预算</h2>
         <p>出发地：{{ itinerary.origin_city }}{% if itinerary.return_city %} · 返回地：{{ itinerary.return_city }}{% endif %} · {{ itinerary.traveler_count }} 人 · 市内交通优先：{{ itinerary.transport_preference }}</p>
@@ -26,7 +33,7 @@
         {% endif %}
       </div>
       {% endif %}
-      <div class="export-actions"><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/pdf">导出 PDF 手账</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/html">导出 HTML</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/docx">导出 DOCX</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/xlsx">导出 XLSX</a><a href="/api/v1/companion/itineraries/{{ itinerary.id }}/offline-pack" target="_blank">离线巡礼包 JSON</a></div>
+      <div class="export-actions"><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/pdf">导出 PDF 手账</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/html">导出 HTML</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/docx">导出 DOCX</a><a href="/api/v1/itineraries/{{ itinerary.id }}/exports/xlsx">导出 XLSX</a><a href="/api/v1/companion/itineraries/{{ itinerary.id }}/offline-pack" target="_blank">离线巡礼包 JSON</a><button type="button" class="export-action-btn" id="itinerary-share-qr-btn" data-itinerary-id="{{ itinerary.id }}">手机高德扫码导航</button></div>
 
       <section class="itinerary-editor" id="itinerary-editor" aria-labelledby="editor-heading">
         <details>
@@ -37,13 +44,26 @@
       </section>
       <script type="application/json" id="itinerary-edit-data">{{ edit_data | tojson }}</script>
 
-      {% if has_map_data and map_tile_url %}
+      {% if has_map_data and has_map_provider %}
       <section class="map-section" aria-label="行程路线地图">
-        <div id="itinerary-map" data-tile-url="{{ map_tile_url }}" aria-label="行程地标分布与路线地图"></div>
+        <div class="map-toolbar" aria-label="行程地图控制">
+          <span class="map-engine-badge" id="itinerary-map-badge">底图引擎检测中…</span>
+          <div class="map-day-filters" id="itinerary-map-days" role="group" aria-label="按天筛选行程路线"></div>
+        </div>
+        <div id="itinerary-map" aria-label="行程地标分布与路线地图"></div>
+        <p class="map-attribution" id="itinerary-map-attribution"></p>
         <p class="map-notice">地图仅展示行程顺序与地标分布，不提供实时导航。</p>
       </section>
+      <script type="application/json" id="map-runtime-config">{{ map_config | tojson }}</script>
       <script type="application/json" id="itinerary-map-data">{{ map_data | tojson }}</script>
       {% endif %}
+
+      <details id="static-maps-details" class="static-maps-details" data-itinerary-id="{{ itinerary.id }}">
+        <summary>查看离线静态路线图</summary>
+        <div id="static-maps-body" class="static-maps-body">
+          <p class="static-maps-hint">展开后自动加载每日离线静态路线图…</p>
+        </div>
+      </details>
 
       {% for day in itinerary.days|sort(attribute='day_number') %}
       <section class="itinerary-day">
@@ -113,12 +133,27 @@
       {% endfor %}
 
       <p class="disclaimer">本计划以已发布 IP 地标为核心；系统补充景点、酒店民宿和大交通均为生成时参考。交通、票价、营业、预约、天气及安全信息请在出行前向官方确认。</p>
+
+      <div id="share-qr-modal" class="qr-modal hidden" role="dialog" aria-modal="true" aria-labelledby="share-qr-title">
+        <div class="qr-modal-backdrop" data-qr-close></div>
+        <div class="qr-modal-dialog">
+          <div class="qr-modal-head">
+            <h2 id="share-qr-title">手机高德扫码导航</h2>
+            <button type="button" class="qr-modal-close" data-qr-close aria-label="关闭弹窗">×</button>
+          </div>
+          <div id="share-qr-body" class="qr-modal-body">
+            <p class="qr-loading">正在生成高德导航二维码…</p>
+          </div>
+        </div>
+      </div>
     </main>
 {% endblock %}
 {% block scripts %}
-    {% if has_map_data and map_tile_url %}
+    {% if has_map_data and has_map_provider %}
     <script src="/static/vendor/leaflet/leaflet.js"></script>
-    <script src="/static/js/itinerary-map.js"></script>
+    <script src="/static/js/amap-loader.js?v=1"></script>
+    <script src="/static/js/tianditu-layer.js?v=1"></script>
+    <script src="/static/js/itinerary-map.js?v=2"></script>
     {% endif %}
     <script src="/static/js/itinerary-editor.js"></script>
     <script src="/static/js/itinerary-detail.js"></script>

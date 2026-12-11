@@ -39,6 +39,11 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+pysqlite:///./ip_landmarks.db"
     map_tile_url: str | None = None
     amap_web_service_api_key: SecretStr | None = None
+    amap_js_api_key: SecretStr | None = None
+    amap_js_security_code: SecretStr | None = None
+    amap_custom_map_style_id: str = "amap://styles/whitesmoke"
+    amap_enable_oversea: bool = False
+    tianditu_tk: SecretStr | None = None
     meituan_ht_token: SecretStr | None = None
     meituan_travel_token: SecretStr | None = None
     admin_api_token: SecretStr | None = None

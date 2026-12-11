@@ -247,3 +247,85 @@
 .detail-status.is-failed{border-color:rgba(181,56,42,.5);background:rgba(181,56,42,.06);color:var(--cinnabar)}
 .detail-status.is-failed .detail-status-text:before{content:"⚠ "}
 .detail-status button{min-height:34px;padding:6px 14px;font-size:12.5px}
+
+
+/* ============================================================
+   Phase 2+4 扩展：目的地天气条、扫码导航弹窗与离线静态图
+   ============================================================ */
+.weather-bar{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  margin:14px 0 12px;padding:10px 16px;border-radius:10px;
+  background:linear-gradient(135deg,rgba(51,86,91,.09),rgba(169,129,47,.08));
+  border:1px solid rgba(51,86,91,.28);color:var(--ink2);font-size:13px;
+}
+.weather-bar.hidden{display:none}
+.weather-bar-live{font-weight:700;color:var(--indigo)}
+.weather-bar-casts{display:flex;gap:8px;flex-wrap:wrap}
+.weather-cast-chip{
+  font-size:12px;padding:3px 10px;border-radius:999px;
+  background:var(--paper3);border:1px solid var(--line);color:var(--ink2);
+}
+
+.export-actions .export-action-btn{
+  cursor:pointer;font-family:var(--serif);font-size:13px;font-weight:700;letter-spacing:.08em;
+  padding:8px 16px;border-radius:8px;border:1.5px solid var(--cinnabar);
+  background:var(--cinnabar);color:var(--paper2);transition:.15s ease;
+}
+.export-actions .export-action-btn:hover{background:#9a2f23;border-color:#9a2f23}
+
+.static-maps-details{
+  margin:16px 0 8px;border:1.5px dashed var(--line2);border-radius:10px;
+  background:rgba(251,246,234,.55);padding:12px 16px;
+}
+.static-maps-details summary{
+  cursor:pointer;font-family:var(--serif);font-weight:700;font-size:13.5px;
+  color:var(--indigo);letter-spacing:.08em;
+}
+.static-maps-body{margin-top:12px}
+.static-maps-hint{margin:0;font-size:12.5px;color:var(--muted)}
+.static-maps-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.static-map-card{
+  margin:0;border:1px solid var(--line);border-radius:10px;overflow:hidden;
+  background:var(--paper3);
+}
+.static-map-card figcaption{
+  padding:8px 12px;font-family:var(--serif);font-size:12.5px;font-weight:700;
+  color:var(--ink2);border-bottom:1px dashed var(--line);
+}
+.static-map-card img{display:block;width:100%;height:auto}
+
+.qr-modal{position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;padding:18px}
+.qr-modal.hidden{display:none}
+.qr-modal-backdrop{position:absolute;inset:0;background:rgba(25,20,14,.55);backdrop-filter:blur(2px)}
+.qr-modal-dialog{
+  position:relative;z-index:1;width:min(520px,100%);max-height:88vh;overflow-y:auto;
+  background:var(--paper3);border:1.5px solid var(--ink);border-radius:14px;
+  box-shadow:0 20px 48px rgba(0,0,0,.28);padding:20px 22px;
+}
+.qr-modal-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}
+.qr-modal-head h2{margin:0;font-size:18px}
+.qr-modal-close{
+  border:none;background:transparent;font-size:24px;line-height:1;
+  cursor:pointer;color:var(--muted);padding:2px 8px;
+}
+.qr-modal-close:hover{color:var(--cinnabar)}
+.qr-svg-box{
+  display:flex;justify-content:center;padding:14px;background:#fff;
+  border:1px solid var(--line);border-radius:10px;margin-bottom:14px;
+}
+.qr-svg-box svg{width:190px;height:190px;max-width:100%}
+.qr-share-url-row{display:flex;gap:8px;margin-bottom:16px}
+.qr-share-input{
+  flex:1;min-width:0;padding:8px 10px;font-size:12.5px;border:1px solid var(--line2);
+  border-radius:8px;background:var(--paper2);color:var(--ink2);
+}
+.qr-stops-title{font-size:13.5px;margin:0 0 8px;color:var(--ink)}
+.qr-stops-list{
+  margin:0;padding-left:18px;display:flex;flex-direction:column;gap:8px;
+  font-size:13px;color:var(--ink2);
+}
+.qr-stops-list li{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.qr-stops-list a{color:var(--cinnabar);font-weight:700;text-decoration:none;white-space:nowrap}
+.qr-stops-list a:hover{text-decoration:underline}
+.qr-loading,.qr-empty,.qr-error{margin:8px 0;font-size:13px;color:var(--muted)}
+.qr-error{color:var(--cinnabar)}
