@@ -67,9 +67,10 @@
 /* 共创门类选择、防重提示与额度提示 */
 .intake-type-group{display:grid;gap:8px}
 .intake-type-chips{display:flex;gap:8px;flex-wrap:wrap}
-.type-chip{font-size:13px;padding:5px 14px;border-radius:999px;border:1px solid var(--line2);background:var(--paper3);color:var(--ink2);cursor:pointer;transition:.15s}
-.type-chip:hover{border-color:var(--cinnabar);color:var(--cinnabar)}
-.type-chip.is-active{background:var(--cinnabar);border-color:var(--cinnabar);color:var(--paper2);font-weight:700}
+.type-chip{font-size:13.5px;padding:6px 15px;border-radius:999px;border:1.5px solid var(--line2, #cfc4ad);background:var(--paper3, #fffdf8);color:var(--ink2, #3b352c);cursor:pointer;transition:.15s ease;line-height:1.2}
+.type-chip:hover{border-color:var(--cinnabar, #b03a2e);color:var(--cinnabar, #b03a2e);background:rgba(176,58,46,.06)}
+.type-chip.is-active{background:var(--cinnabar, #b03a2e);border-color:var(--cinnabar, #b03a2e);color:#fff;font-weight:700;box-shadow:0 2px 8px rgba(176,58,46,.28)}
+.type-chip.is-active::before{content:"✓ ";font-weight:700}
 .intake-submit-row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
 .intake-quota-hint{font-size:13px;color:var(--muted)}
 .intake-dup-hint{font-size:13px;padding:10px 14px;border-radius:8px;background:rgba(169,129,47,.12);border:1px solid rgba(169,129,47,.42);color:var(--ink2)}
